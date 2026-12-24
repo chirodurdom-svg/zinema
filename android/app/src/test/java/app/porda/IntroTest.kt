@@ -21,7 +21,7 @@ import java.time.Duration
 @Config(sdk = [28, 34], application = android.app.Application::class)
 class IntroTest {
     private var ended = 0
-    private fun open(): Intro { val a = Robolectric.buildActivity(Activity::class.java).setup().get(); val f = FrameLayout(a); a.setContentView(f); return Intro(a, 0x0C0F14) { ended++ }.also { f.addView(it, FrameLayout.LayoutParams(400, 800)) } }
+    private fun open(): Intro { val a = Robolectric.buildActivity(Activity::class.java).setup().get(); val f = FrameLayout(a); a.setContentView(f); return Intro(a, 0x0C0F14, true) { ended++ }.also { it.waiting = false }.also { f.addView(it, FrameLayout.LayoutParams(400, 800)) } }
 
     @Test fun endsByItself() {
         val i = open(); val c = Canvas(Bitmap.createBitmap(400, 800, Bitmap.Config.ARGB_8888))

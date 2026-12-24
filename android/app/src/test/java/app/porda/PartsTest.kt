@@ -14,11 +14,11 @@ class PartsTest {
         fun go(connections: Int, stopAt: Long): Parts { val p = Parts(url, v.size, n); p.open(if (n.exists()) 0 else f.length(), connections, f.length()); RandomAccessFile(f, "rw").use { p.load(it.channel, connections, { p.got < stopAt }) {} }; return p }
         // the way version 1.3 left a half download: one stretch from the start, no note
         Net.open(url, 20000).apply { setRequestProperty("Range", "bytes=0-4999999") }.inputStream.use { i -> f.outputStream().use { i.copyTo(it) } }
-        val a = go(4, v.size / 2); println("stopped at ${a.got} in ${a.list.size} parts"); assertFalse(a.finished); assertTrue(a.got >= v.size / 2)
+        val a = go(8, v.size / 2); println("stopped at ${a.got} in ${a.list.size} parts"); assertFalse(a.finished); assertTrue(a.got >= v.size / 2)
         val b = go(2, Long.MAX_VALUE); assertTrue(b.finished); assertEquals(v.size, f.length())
         val md = { i: java.io.InputStream -> val d = java.security.MessageDigest.getInstance("MD5"); val x = ByteArray(1 shl 16); i.use { while (true) { val k = it.read(x); if (k < 0) break; d.update(x, 0, k) } }; d.digest().joinToString("") { "%02x".format(it) } }
         assertEquals(md(Net.open(url, 20000).inputStream), md(f.inputStream())); println("same bytes")
-        n.writeText("damaged"); val c = Parts(url, v.size, n); c.open(0, 4, 0); assertEquals(0L, c.got); assertEquals(4, c.list.size)
+        n.writeText("damaged"); val c = Parts(url, v.size, n); c.open(0, 4, 0); assertEquals(0L, c.got); assertEquals(12, c.list.size)
         val lost = Parts("http://${s.host}/nothing.mkv", 50_000_000, File("build/x.note")); lost.open(0, 4, 0)
         assertThrows(java.io.IOException::class.java) { RandomAccessFile(File("build/x.bin"), "rw").use { lost.load(it.channel, 4, { true }) {} } }
         f.delete(); n.delete(); File("build/x.bin").delete(); File("build/x.note").delete()

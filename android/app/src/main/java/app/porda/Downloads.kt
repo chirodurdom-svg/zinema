@@ -19,13 +19,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
+import java.util.Calendar
 import kotlin.concurrent.thread
 
 class Download(val id: String, val title: String, val name: String, val label: String, val url: String, val file: String, @Volatile var size: Long, @Volatile var state: String) {
+    /** The folder it came from, such as "Season 1": those belong together in the list. */
+    var part = ""
     @Volatile var got = 0L
     @Volatile var checked = 0L
     @Volatile var speed = 0L
     @Volatile var error = ""
+    /** Asked for by hand although downloads wait for the night. */
+    @Volatile var now = false
 }
 
 /** The list of downloads. [DownloadService] does the fetching, one file at a time. */
@@ -53,8 +58,9 @@ class Downloads(private val context: Context) {
             val a = JSONArray(store.readText())
             for (i in 0 until a.length()) a.getJSONObject(i).let { o ->
                 val d = Download(o.getString("id"), o.getString("title"), o.getString("name"), o.getString("label"), o.getString("url"), o.getString("file").let { if (it.startsWith("/") || it.startsWith("content:")) it else File(places.phone, it).path }, o.getLong("size"), o.getString("state"))
+                d.part = o.optString("part").ifEmpty { if (d.label.contains(", ")) d.label.substringBefore(", ") else "" }
                 d.got = if (d.state == "done") d.size else o.optLong("got", -1).let { if (it >= 0) it else maxOf(0, places.length(d.file)) }
-                if (d.state == "running" || d.state == "queued") d.state = "paused"   // the phone was switched off in between
+                if (d.state == "running") d.state = "queued"   // the phone was switched off in between: goes on when the app opens
                 all.add(d)
             }
         } catch (e: Exception) { }
@@ -77,42 +83,64 @@ class Downloads(private val context: Context) {
     private fun there(d: Download): Boolean { val n = System.currentTimeMillis(); if (n - d.checked < 15_000) return true; if (places.length(d.file) < 0) return false; d.checked = n; return true }
 
     @Synchronized fun save() {
-        val a = JSONArray(); for (d in all) a.put(JSONObject().put("id", d.id).put("title", d.title).put("name", d.name).put("label", d.label).put("url", d.url).put("file", d.file).put("size", d.size).put("got", d.got).put("state", d.state))
+        val a = JSONArray(); for (d in all) a.put(JSONObject().put("id", d.id).put("title", d.title).put("name", d.name).put("label", d.label).put("part", d.part).put("url", d.url).put("file", d.file).put("size", d.size).put("got", d.got).put("state", d.state))
         try { val t = File(store.path + ".tmp"); t.writeText(a.toString()); if (!t.renameTo(store)) { store.delete(); t.renameTo(store) } } catch (e: IOException) { }
     }
     @Synchronized fun find(id: String): Download? = all.firstOrNull { it.id == id }
-    @Synchronized fun next(): Download? = all.firstOrNull { it.state == "running" } ?: all.firstOrNull { it.state == "queued" }
+    @Synchronized fun next(): Download? = all.firstOrNull { it.state == "running" } ?: all.firstOrNull { it.state == "queued" && (it.now || due()) }
+    /** From one to seven at night, when that is chosen in Settings. */
+    fun due(at: Calendar = Calendar.getInstance()): Boolean = !context.app.settings.on("night") || at.get(Calendar.HOUR_OF_DAY) in 1..6
+    fun untilNight(at: Calendar = Calendar.getInstance()): Long = (at.clone() as Calendar).let { c -> c.set(Calendar.HOUR_OF_DAY, 1); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 5); if (!c.after(at)) c.add(Calendar.DAY_OF_MONTH, 1); c.timeInMillis - at.timeInMillis }
+    @Synchronized fun held(): Boolean = all.any { it.state == "queued" && !it.now } && !due()
+    private val bell = Object()
+    /** Something changed: the service looks again. */
+    fun ring() { synchronized(bell) { bell.notifyAll() } }
+    fun rest(ms: Long) { synchronized(bell) { bell.wait(ms) } }
+    /** Goes on with what was waiting when the app was closed. */
+    fun wake() { if (synchronized(this) { all.any { it.state == "queued" } }) start() }
     @Synchronized fun waiting(): Int = all.count { it.state == "queued" }
     @Synchronized fun ofTitle(title: String): List<Download> = all.filter { it.title == title && it.state == "done" && there(it) }.sortedWith { a, b -> Parse.natural(a.label, b.label) }
     /** The saved copy of a video, when there is one. */
     fun local(id: String): Uri? = find(id)?.takeIf { it.state == "done" && there(it) }?.let { places.uri(it.file) }
 
-    @Synchronized fun list(): String {
+    /** @param may which titles this profile may see */
+    @Synchronized fun list(may: (String) -> Boolean = { true }): String {
         val b = StringBuilder()
-        b.append(Json.arr(all.asReversed().toList()) { x, d ->
+        b.append(Json.arr(all.asReversed().filter { may(it.title) }) { x, d ->
             if (d.state == "done" && !there(d)) { d.state = "failed"; d.error = "The file was removed from the phone." }
-            Json.obj(x, "id", d.id, "title", d.title, "name", d.name, "label", d.label, "size", d.size, "got", if (d.state == "done") d.size else d.got, "speed", d.speed, "state", d.state, "error", d.error)
+            Json.obj(x, "id", d.id, "title", d.title, "name", d.name, "label", d.label, "part", d.part, "size", d.size, "got", if (d.state == "done") d.size else d.got, "speed", d.speed, "state", d.state, "held", (d.state == "queued" && !d.now && !due()).takeIf { it }, "error", d.error)
         }.s)
         return b.toString()
     }
 
     fun add(title: String, id: String): String {
         find(id)?.let { d -> if (d.state == "done" && there(d)) return "Already downloaded"; if (d.state == "running" || d.state == "queued") return "Already in Downloads"; resume(id); return "" }
+        return addAll(title, listOf(id)).let { if (it.startsWith("+")) "" else it }
+    }
+    /** Puts several files of one title in the line. @return "+" and how many, or what went wrong */
+    fun addAll(title: String, ids: List<String>): String {
         val t = context.app.library.state.byId[title] ?: return "This title is no longer on the server."
-        val f = try { context.app.library.detail(title)?.files?.firstOrNull { it.id == id } } catch (e: IOException) { null } ?: return "The media server did not answer."
-        val free = places.free(); if (f.size > 0 && free >= 0 && free < f.size + 200_000_000) return "Not enough space for this file. Choose another place in Settings."
-        val where = try { places.create(id, f.name) } catch (e: Exception) { return "The download folder cannot be used. Choose another one in Settings." }
-        val name = if (t.show || t.n > 1) listOf(f.group, f.label).filter { it.isNotEmpty() }.joinToString(", ") else if (t.year > 0) t.year.toString() else ""
-        synchronized(this) { all.add(Download(id, title, t.title, name, "http://${t.host}${f.href}", where, f.size, "queued")) }
-        save(); start(); return ""
+        val files = (try { context.app.library.detail(title)?.files } catch (e: IOException) { null }) ?: return "The media server did not answer."
+        val want = files.filter { it.id in ids && find(it.id).let { d -> d == null || (d.state == "done" && !there(d)) } }
+        if (want.isEmpty()) return "Already in Downloads"
+        val need = want.sumOf { it.size } + synchronized(this) { all.filter { it.state == "queued" || it.state == "running" }.sumOf { maxOf(0, it.size - it.got) } }
+        val free = places.free(); if (free >= 0 && free < need + 200_000_000) return "Not enough space: ${need / 100_000_000 / 10.0} GB needed, ${free / 100_000_000 / 10.0} GB free. Choose fewer, or another place in Settings."
+        var n = 0
+        for (f in want) {
+            find(f.id)?.let { delete(it.id) }
+            val where = try { places.create(f.id, f.name) } catch (e: Exception) { if (n == 0) return "The download folder cannot be used. Choose another one in Settings."; break }
+            val name = if (t.show || t.n > 1) Parse.full(f.group, f.label) else if (t.year > 0) t.year.toString() else ""
+            synchronized(this) { all.add(Download(f.id, title, t.title, name, "http://${t.host}${f.href}", where, f.size, "queued").also { it.part = if (t.show) f.group.ifEmpty { "Episodes" } else "" }) }; n++
+        }
+        save(); start(); return "+$n"
     }
     /** The download was still writing when it was deleted: now that it has let go, the file goes too. */
     fun gone(d: Download) = remove(d.file)
-    fun pause(id: String) { find(id)?.let { if (it.state != "done") { it.state = "paused"; it.speed = 0; save() } } }
-    fun resume(id: String) { find(id)?.let { if (it.state != "done") { it.error = ""; it.state = "queued"; save(); start() } } }
+    fun pause(id: String) { find(id)?.let { if (it.state != "done") { it.state = "paused"; it.speed = 0; save(); ring() } } }
+    fun resume(id: String) { find(id)?.let { if (it.state != "done") { it.error = ""; it.now = true; it.state = "queued"; save(); start() } } }
     fun delete(id: String) { val d = find(id) ?: return; d.state = "deleted"; synchronized(this) { all.remove(d) }; save(); note(d).delete(); remove(d.file) }
 
-    private fun start() { val i = Intent(context, DownloadService::class.java); try { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i) } catch (e: Exception) { } }
+    private fun start() { ring(); val i = Intent(context, DownloadService::class.java); try { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i) } catch (e: Exception) { } }
 }
 
 class DownloadService : Service() {
@@ -135,7 +163,7 @@ class DownloadService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra("page", "downloads"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val got = d?.got ?: 0; val p = if (d != null && d.size > 0) (got * 100 / d.size).toInt() else 0
         return b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(d?.let { listOf(it.name, it.label).filter { x -> x.isNotEmpty() }.joinToString(", ") } ?: "Downloads")
-            .setContentText(if (d == null) "" else "$p%" + (if (d.speed > 0) ", %.1f MB/s".format(d.speed / 1e6) else "")).setProgress(100, p, d == null || d.size == 0L).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
+            .setContentText(if (d == null) (if (app.downloads.held()) "Waits until 1:00 at night" else "") else "$p%" + (if (d.speed > 0) ", %.1f MB/s".format(d.speed / 1e6) else "")).setProgress(if (d == null) 0 else 100, p, d != null && d.size == 0L).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
     }
 
     private fun work() {
@@ -144,7 +172,13 @@ class DownloadService : Service() {
         @Suppress("DEPRECATION") val wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "porda:download")?.apply { setReferenceCounted(false) }
         try {
             while (!stopped) {
-                val d = list.next() ?: break
+                val d = list.next()
+                if (d == null) {
+                    if (!list.held()) break
+                    // Waits for the night without keeping the phone awake; an alarm wakes it at one o'clock.
+                    if (wake.isHeld) wake.release(); try { if (wifi?.isHeld == true) wifi.release() } catch (e: Exception) { }
+                    val ms = list.untilNight(); NightAlarm.set(this, ms); (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(1, note(null)); list.rest(ms + 1000); continue
+                }
                 wake.acquire(6 * 3_600_000L); try { wifi?.acquire() } catch (e: Exception) { }
                 d.state = "running"; d.error = ""; list.save()
                 var fails = 0; var seen = d.got
@@ -152,14 +186,14 @@ class DownloadService : Service() {
                     var waited = 0
                     while (d.state == "running" && !stopped && !list.mayLoad()) {
                         d.speed = 0; d.error = "Waiting for Wi-Fi"
-                        if (++waited > 300) { d.error = "No Wi-Fi. Tap Resume when it is back."; d.state = "paused" } else Thread.sleep(2000)
+                        if (++waited > 300) { d.error = "No Wi-Fi. Tap Resume when it is back."; d.state = "paused" } else list.rest(2000)
                     }
                     if (d.state != "running" || stopped) break
                     d.error = ""; fetch(d); break
                 } catch (e: Full) { d.error = e.message!!; d.state = "failed" } catch (e: IOException) {
                     val now = d.got; if (now > seen + 1_000_000) { fails = 0; seen = now }   // it did move on: keep trying
                     if (d.state != "running") break
-                    if (++fails > 8) { d.error = "The media server did not answer. Tap Resume on your home Wi-Fi."; d.state = "failed" } else { d.speed = 0; Thread.sleep(minOf(30_000L, 1500L * fails * fails)) }
+                    if (++fails > 8) { d.error = "The media server did not answer. Tap Resume on your home Wi-Fi."; d.state = "failed" } else { d.speed = 0; list.rest(minOf(30_000L, 1500L * fails * fails)) }
                 }
                 d.speed = 0; if (stopped && d.state == "running") d.state = "paused"
                 list.save()
@@ -167,7 +201,7 @@ class DownloadService : Service() {
         } catch (e: InterruptedException) { } finally {
             if (wake.isHeld) wake.release(); try { if (wifi?.isHeld == true) wifi.release() } catch (e: Exception) { }
             synchronized(this) { worker = null }
-            if (!stopped && list.next() != null) synchronized(this) { worker = thread(name = "download") { work() } }   // something was added in the last moment
+            if (!stopped && (list.next() != null || list.held())) synchronized(this) { worker = thread(name = "download") { work() } }   // something was added in the last moment
             else { @Suppress("DEPRECATION") stopForeground(true); stopSelfResult(lastStart) }
         }
     }
@@ -182,7 +216,7 @@ class DownloadService : Service() {
         var real = places.length(d.file)
         if (real < 0 && d.file.startsWith("content:")) throw Full("The download folder cannot be reached. Cancel it and choose another place in Settings.")
         if (real < 0) { real = 0; note.delete() }
-        val parts = Parts(d.url, d.size, note); val n = app.settings.int("connections").let { if (it == 0) 4 else it }.let { if (places.manyAtOnce(d.file)) it else 1 }
+        val parts = Parts(d.url, d.size, note); val n = app.settings.int("connections").let { if (it == 0) 8 else it }.let { if (places.manyAtOnce(d.file)) it else 1 }
         parts.open(if (note.exists()) 0 else real, n, real); d.got = parts.got
         if (!parts.finished) {
             val free = places.freeAt(d.file).let { if (it < 0) Long.MAX_VALUE else it }
@@ -208,5 +242,13 @@ class DownloadService : Service() {
         d.checked = 0; d.state = "done"; note.delete()
     }
 
-    override fun onDestroy() { stopped = true; super.onDestroy() }
+    override fun onDestroy() { stopped = true; app.downloads.ring(); super.onDestroy() }
+}
+
+/** Wakes the phone for the downloads that wait for the night. */
+class NightAlarm : android.content.BroadcastReceiver() {
+    companion object {
+        fun set(c: Context, ms: Long) { try { (c.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ms, PendingIntent.getBroadcast(c, 9, Intent(c, NightAlarm::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)) } catch (e: Exception) { } }
+    }
+    override fun onReceive(c: Context, i: Intent) { try { (c.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "porda:night").acquire(20_000) } catch (e: Exception) { }; c.app.downloads.wake() }
 }

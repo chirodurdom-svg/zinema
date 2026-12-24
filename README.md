@@ -21,13 +21,16 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 - Home page with a banner, Trending, Recently uploaded and a row for every section
 - Bottom bar: Home, Movies, Series, Animation, Others, Downloads
 - Search while you type, across everything or inside the open section, with help for small spelling mistakes
+- Filter by year, quality, dual audio and more; suggestions from what you watched; search by voice
+- Rating, story and cast from [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Looks for new uploads when it opens, and every 10 minutes while it is open
 
 **Player**
 - Plays MKV, MP4, AVI, H.264, HEVC and surround sound without converting anything
 - Audio language, subtitles, subtitle size, colour, position, background and timing, audio sync, speed
 - Screen sizes: Best fit, Fit screen, Fill, 16:9, Center
-- Lock, mute, next episode, Picture-in-Picture, background play
+- Lock, mute, next episode, episode list, sleep timer, Picture-in-Picture, background play
+- Night mode for sound, volume above 100%, your own subtitle files, pictures on the seek bar
 - Goes on where you stopped
 
 | Shortcut | What it does |
@@ -41,13 +44,16 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 Every shortcut and every button can be switched off in **Settings, Player**.
 
 **Downloads**
-- Four connections at once, with pause and resume; deleting has Undo, then removes the file for good
+- Up to 16 connections at once, with pause and resume; deleting has Undo, then removes the file for good
 - Kept on the phone, on a memory card or in a folder of your own
+- Whole seasons with one button, at night if you like, and new episodes by themselves
 - Wi-Fi only, unless you allow mobile data
 
 **Yours**
-- Avatar or your own photo, name, five colour themes
-- History and Watchlist. All of it stays on the phone.
+- Profiles for the family, each with avatar or photo, name, theme, history and watchlist
+- Kids profile with a PIN, app lock with your fingerprint
+- A notification when a series on your watchlist has new episodes
+- Backup in one file. All of it stays on the phone.
 
 **If the app closes by itself**, the next start shows a report with the reason. Send it to whoever looks after the app.
 

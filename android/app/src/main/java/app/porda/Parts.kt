@@ -30,7 +30,8 @@ class Parts(private val url: String, val size: Long, private val note: File) {
                 if (p.isNotEmpty() && p.first().start == 0L && p.last().end == size && p.zipWithNext().all { (a, b) -> a.end == b.start } && p.all { it.pos in it.start..it.end && (it.pos == it.start || it.pos <= real) }) { list = p; return }
             }
         } catch (e: Exception) { }
-        val from = have.coerceIn(0, size); val n = if (size - from < 16_000_000) 1 else connections.coerceIn(1, 8); val l = ArrayList<Part>()
+        val from = have.coerceIn(0, size); // More pieces than connections: one that finishes early takes the next piece, so all stay busy to the end.
+        val n = if (size - from < 16_000_000) 1 else connections.coerceIn(1, 16).let { if (it == 1) 1 else it * 3 }; val l = ArrayList<Part>()
         if (from > 0) l.add(Part(0, from, from))
         for (i in 0 until n) { val a = from + (size - from) * i / n; val b = from + (size - from) * (i + 1) / n; if (b > a) l.add(Part(a, a, b)) }
         list = l
@@ -41,7 +42,7 @@ class Parts(private val url: String, val size: Long, private val note: File) {
     fun load(out: FileChannel, connections: Int, alive: () -> Boolean, tick: () -> Unit) {
         val left = ConcurrentLinkedQueue(list.filter { !it.done }); val open = ConcurrentHashMap.newKeySet<HttpURLConnection>(); val problem = AtomicReference<IOException?>()
         val go = { alive() && problem.get() == null }
-        val crew = List(min(connections.coerceIn(1, 8), left.size)) {
+        val crew = List(min(connections.coerceIn(1, 16), left.size)) {
             thread(name = "part") {
                 while (go()) { val p = left.poll() ?: break; try { one(p, out, open, go) } catch (e: IOException) { problem.compareAndSet(null, e) } catch (e: Exception) { problem.compareAndSet(null, IOException(e)) } }
             }
@@ -65,7 +66,7 @@ class Parts(private val url: String, val size: Long, private val note: File) {
             val code = c.responseCode
             if (code != 206 && !(code == 200 && p.pos == 0L)) throw IOException("answer $code")
             c.getHeaderField("Content-Range")?.substringAfter('/')?.toLongOrNull()?.let { if (it != size) throw Changed(it) }
-            val b = ByteArray(128 * 1024)
+            val b = ByteArray(256 * 1024)
             c.inputStream.use { s ->
                 while (!p.done && go()) {
                     val n = s.read(b, 0, min(b.size.toLong(), p.end - p.pos).toInt()); if (n < 0) throw IOException("broke off")

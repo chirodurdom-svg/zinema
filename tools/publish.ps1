@@ -120,7 +120,7 @@ try {
     Text $versionFile "code=$code`nname=$Version`n"; $repoBefore = Read-Trim (Join-Path $android 'repo.txt'); Text (Join-Path $android 'repo.txt') "$repo`n"
 
     Say "5 of 6  Building Zinema $Version. The first time on a PC takes several minutes."
-    & cmd /c "cd /d `"$android`" && .\gradlew.bat --console=plain :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest* :app:assembleRelease > `"$log`" 2>&1"
+    & cmd /c "cd /d `"$android`" && .\gradlew.bat --console=plain :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest* --tests *FeatureTest* :app:assembleRelease > `"$log`" 2>&1"
     if ($LASTEXITCODE) { Get-Content $log | Select-String '^e: |error:|What went wrong' -Context 0, 3 | Select-Object -First 8 | Out-Host; throw "The app could not be built. The whole report: $log" }
     $out = Join-Path $android 'app\build\outputs\apk\release'; $apk = Join-Path $root 'apk'; New-Item -ItemType Directory -Force $apk | Out-Null
     $big = "Zinema-$Version.apk"; $old = "Zinema-$Version-old-devices.apk"; Get-ChildItem $apk -Filter 'Zinema*.apk' | Remove-Item
@@ -137,7 +137,7 @@ try {
 
     Say '6 of 6  GitHub'
     Git add -A
-    $bad = & git.exe -C $root ls-files | Where-Object { $_ -match '\.(jks|keystore)$|keystore\.properties$|local\.properties$' }
+    $bad = & git.exe -C $root ls-files | Where-Object { $_ -match '\.(jks|keystore)$|keystore\.properties$|local\.properties$|tmdb\.txt$' }
     if ($bad) { & git.exe -C $root rm --cached --quiet $bad; throw "Private files were about to become public ($bad). They were taken out; check .gitignore, then run PUBLISH again." }
     if ($DryRun) { Git reset --quiet; Text $versionFile $before; Text (Join-Path $android 'repo.txt') "$repoBefore`n"; Say "TEST RUN DONE. Nothing was uploaded. Zinema $Version would go to $repo."; exit 0 }
     if (-not (Ask "Publish Zinema $Version to https://github.com/$repo ?")) { Git reset --quiet; throw 'Stopped before uploading.' }

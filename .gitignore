@@ -9,7 +9,11 @@
 /android/local.properties
 # the list of titles that is packed into the app
 /android/app/src/main/assets/library/
+# the tune of the opening: may be used in the app, not passed on as a file
+/android/app/src/main/assets/intro.m4a
 # signing key: never public
 *.jks
 *.keystore
 keystore.properties
+# the TMDB key that is built into the app
+/android/tmdb.txt

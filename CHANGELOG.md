@@ -1,5 +1,43 @@
 # Changes
 
+## 2.2
+**Player**
+- New layout: audio, subtitles, sleep timer and episodes along the top; lock, mute, previous, play, next and screen size along the bottom. Blue seek bar. The resolution stands beside the year or episode.
+- Double-tap moves by exactly the chosen seconds and no longer brings up the controls. Only a single tap does.
+- Brightness is remembered for the next film.
+- Sleep timer: 15, 30 or 60 minutes, or at the end of the episode.
+- Night mode for sound: voices up, music and effects down.
+- Volume up to 200%, pictures on the seek bar, episode list, and your own subtitle files (.srt, .ass, .vtt).
+- Audio language and subtitles are remembered for each film and series.
+- Picture-in-Picture is off at first. Turn it on in Settings, Player.
+- Fixed: the screen size changed by itself after switching night mode on.
+
+**Finding a film**
+- Rating, story and cast from TMDB.
+- Filter by year, quality, dual audio, no cinema recordings, and not watched yet.
+- Surprise me follows what you watched before.
+- Search by voice, earlier searches, and marking films as watched.
+
+**Series and downloads**
+- Download beside Play asks for the season. A season is one entry in Downloads, and its episodes can be played one by one.
+- Episodes are called "Season 1 Episode 1" instead of repeating the name of the series.
+- Up to 16 connections for each file, 8 at first.
+- Download at night, delete after watching, and new episodes by themselves. All three are off at first.
+- A notification when a series on your watchlist has new episodes.
+
+**Family**
+- Profiles with their own history and watchlist, a kids profile with a PIN, app lock, and a backup in one file.
+
+**Look**
+- The opening runs smoothly and has a soft sound. It stays silent when the phone is on silent, and can be switched off in Settings, App.
+- Fewer colours, shorter texts, quieter settings pages.
+
+**Fixed**
+- Several quick double-taps lost some of the jumps.
+- Cancelling the app lock on older phones asked again without end.
+- A paused film started by itself after changing the subtitle size.
+- Resuming a download after a lost connection could take half a minute.
+
 ## 2.1
 - Hold for speed is off at first, so resting a finger on the screen no longer speeds the film up. Turn it on in Settings, Player, *Slide and tap shortcuts*.
 - Everything from 2.0, which fixed the app closing by itself after opening.

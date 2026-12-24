@@ -17,11 +17,14 @@ Publish only when the owner asked for it. Do not make releases by hand: phones n
 ## Rules
 
 - `android/porda.jks` and `android/keystore.properties` are the signing key. Never commit, print, upload or replace them. With another key phones refuse the update.
+- `android/tmdb.txt` holds the owner's TMDB key, which is built into the APK. Never commit, print or upload the file. Without it the app is built without ratings.
 - Keep the application id `app.porda`, the preference names and the `porda.` storage keys. They are old names, but changing them loses people's history and downloads. The name people see is Zinema, never the old one.
 - Do not edit `android/version.properties` or `android/repo.txt`; the script does.
 - `android/app/src/main/assets/library/` is a starting list of titles and stays out of git. Without it the app still works, but its first start takes longer.
+- `android/app/src/main/assets/intro.m4a` is the tune of the opening. Its licence allows it in the app, not as a file to pass on, so it stays out of git. Without it the opening is silent.
+- The owner wants plain screens: few colours, short words, no explaining of what is obvious.
 - The media servers answer with an empty page when a request has no User-Agent.
-- The owner wants the app light, smooth and simple, with a red video player.
+- The owner wants the app light, smooth and simple, with a blue seek bar in the player and a blue light in the bottom bar.
 
 ## Where things are
 
@@ -33,10 +36,14 @@ Publish only when the owner asked for it. Do not make releases by hand: phones n
 | Reading the servers, search, home rows | `Library.kt`, `Parse.kt` (the site has the same rules in `lib/`) |
 | Downloads | `Downloads.kt`, `Parts.kt`, `Places.kt` |
 | Updates | `Updates.kt` |
+| Profiles, kids mode, PIN | `Profiles.kt`, `Settings.kt`, `Store.kt` |
+| App lock, backup | `Gate.kt`, `Backup.kt` |
+| New episodes | `Episodes.kt` |
+| Rating, story, cast | `About.kt` |
 | Opening animation | `Intro.kt` |
 
-Kotlin files are in `android/app/src/main/java/app/porda/`. Change a naming rule in both `Parse.kt` and `lib/parse.mjs`.
+Kotlin files are in `android/app/src/main/java/app/porda/`. Change a naming rule in both `Parse.kt` and `lib/parse.mjs`, and raise the `v3` in `lib/library.mjs`. `LookTest` draws the player and the opening to `android/app/build/look-*.png`.
 
-Checks: `node --check public/app.js`, and in `android/`: `gradlew.bat :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest*`, which the publish script also runs. `*PartsTest*`, `*LibraryTest*` and `*MemoryTest*` need the media servers.
+Checks: `node --check public/app.js`, and in `android/`: `gradlew.bat :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest* --tests *FeatureTest*`, which the publish script also runs. `*PartsTest*`, `*LibraryTest*` and `*MemoryTest*` need the media servers.
 
 Inside Kotlin's `apply { }` a short name such as `end()` or `text` belongs to the object in the block, not to the class around it. That once closed the app at every start.

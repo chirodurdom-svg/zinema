@@ -1,42 +1,66 @@
 package app.porda
 
-import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Typeface
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.LinearInterpolator
 import kotlin.math.min
 import kotlin.math.pow
 
 /** The opening: an N is drawn, a quarter turn makes it a Z, and the rest of the name follows. Only lines and letters; the library loads behind it. */
 @SuppressLint("ViewConstructor")
-class Intro(context: Context, private val ground: Int, private val done: () -> Unit) : View(context) {
+class Intro(context: Context, private val ground: Int, private val tuneOn: Boolean, private val done: () -> Unit) : View(context) {
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
     private val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); color = 0xFFFFFFFF.toInt() }
     private val path = Path()
-    private var ms = 0f; private var over = false
-    private val clock = ValueAnimator.ofFloat(0f, LENGTH).apply { duration = LENGTH.toLong(); interpolator = LinearInterpolator(); addUpdateListener { ms = it.animatedValue as Float; if (ms >= LENGTH) leave() else redraw() } }
-    private companion object { const val LENGTH = 3200f; const val REST = "inema" }
+    private var ms = 0f; private var over = false; private var before = 0L; private val born = android.os.SystemClock.uptimeMillis()
+    /** The first page is still being made. */
+    @Volatile var waiting = true
+    private var tune: MediaPlayer? = null
+    private companion object { const val LENGTH = 3500f; const val LEAVE = 3150f; const val REST = "inema" }
+    /** One step for each picture on the screen. After a hiccup it goes on where it was instead of jumping. */
+    private val step = object : Choreographer.FrameCallback {
+        override fun doFrame(now: Long) {
+            if (over) return
+            if (before != 0L) ms += min((now - before) / 1_000_000f, 34f); before = now
+            if (waiting && ms > LEAVE && android.os.SystemClock.uptimeMillis() - born < 7000) ms = LEAVE   // holds the name until the page behind it is ready
+            if (ms >= LENGTH) leave() else { invalidate(); Choreographer.getInstance().postFrameCallback(this) }
+        }
+    }
 
     init { isClickable = true; contentDescription = context.getString(R.string.app_name) }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); clock.start() }
-    override fun onDetachedFromWindow() { clock.cancel(); super.onDetachedFromWindow() }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); before = 0; Choreographer.getInstance().postFrameCallback(step); sound() }
+    override fun onDetachedFromWindow() { Choreographer.getInstance().removeFrameCallback(step); hush(); super.onDetachedFromWindow() }
     @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_UP) leave(); return true }
-    private fun redraw() = invalidate()
-    /** Not called end(): inside the animator's block that name is the animator's own, which then calls itself until the app dies. */
-    fun leave() { if (over) return; over = true; clock.cancel(); post(done) }
+    /** Not called end(): that once meant the animator's own end(), which called itself until the app died. */
+    fun leave() { if (over) return; over = true; hush(); post(done) }
+
+    /** A soft tune; silent when the phone is, or when music is playing already. */
+    private fun sound() {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        if (!tuneOn || am.ringerMode != AudioManager.RINGER_MODE_NORMAL || am.isMusicActive) return
+        try {
+            val f = context.assets.openFd("intro.m4a"); val p = MediaPlayer(); tune = p
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            p.setDataSource(f.fileDescriptor, f.startOffset, f.length); f.close(); p.setVolume(0.6f, 0.6f); p.setOnPreparedListener { if (tune === it) it.start() }; p.setOnErrorListener { _, _, _ -> hush(); true }; p.prepareAsync()
+        } catch (e: Exception) { hush() }   // built without the tune
+    }
+    private fun hush() { val p = tune ?: return; tune = null; try { p.release() } catch (e: Exception) { } }
 
     private fun ease(v: Float) = 1 - (1 - v.coerceIn(0f, 1f)).pow(3)
     private fun both(x: Float): Float { val v = x.coerceIn(0f, 1f); return if (v < .5f) 4 * v * v * v else 1 - (-2 * v + 2).pow(3) / 2 }
     private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
 
     override fun onDraw(c: Canvas) {
-        val out = 1 - ((ms - 2850) / 350).coerceIn(0f, 1f)
+        val out = 1 - ((ms - LEAVE) / 350).coerceIn(0f, 1f)
         c.drawColor((ground and 0xFFFFFF) or ((out * 255).toInt() shl 24))
         val w = width.toFloat(); val s = min(w, height.toFloat()); val size = s * .19f; letters.textSize = size
         val cap = size * .711f; val gap = size * .07f; val word = cap * .8f + gap + letters.measureText(REST)

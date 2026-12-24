@@ -16,6 +16,8 @@ android {
         targetSdk = 34   // 35 would stop long downloads after six hours
         versionCode = version.getProperty("code").trim().toInt()
         versionName = version.getProperty("name").trim()
+        // The key for ratings, from a file that never goes to GitHub. Without the file the app is built without one.
+        resValue("string", "tmdb", rootProject.file("tmdb.txt").takeIf { it.exists() }?.readLines()?.map { it.trim() }?.firstOrNull { it.matches(Regex("[A-Za-z0-9._-]{20,600}")) } ?: "")
         resValue("string", "repo", rootProject.file("repo.txt").readText().trim())
     }
     signingConfigs {
@@ -46,7 +48,7 @@ android {
 val pages = tasks.register<Sync>("pages") { from(rootProject.file("../public")); into(layout.buildDirectory.dir("pages/www")) }
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("pages").get().asFile)
 tasks.named("preBuild") { dependsOn(pages) }
-tasks.withType<Test> { maxHeapSize = (findProperty("heap") ?: "1g").toString(); testLogging.showStandardStreams = true; outputs.upToDateWhen { false } }
+tasks.withType<Test> { maxParallelForks = 4; maxHeapSize = (findProperty("heap") ?: "1g").toString(); testLogging.showStandardStreams = true; outputs.upToDateWhen { false } }
 
 dependencies {
     implementation("androidx.core:core:1.13.1")

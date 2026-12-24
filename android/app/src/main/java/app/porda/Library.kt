@@ -137,6 +137,29 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     @Volatile var error = ""; private set
     /** When each title was played, for "Trending now". */
     var plays: (String) -> List<Long> = { emptyList() }
+    /** Films this person has seen, and whether to leave them out of the rows and lists. */
+    var watched: () -> Set<String> = { emptySet() }
+    var hideWatched: () -> Boolean = { false }
+    /** The only sections a kids profile may see; null shows everything. */
+    @Volatile var only: Set<String>? = null
+        set(v) { field = v; view = null; homeCache = null }
+    @Volatile private var view: Triple<State, Set<String>, State>? = null
+    /** What the pages may show. The sync always works with the whole [state]. */
+    val shown: State get() {
+        val s = state; val o = only ?: return s
+        view?.let { if (it.first === s && it.second == o) return it.third }
+        return State(s.shelves.filterValues { it.cat.key in o }).also { view = Triple(s, o, it) }
+    }
+
+    /** Choices of the filter. [year] is one year ("2024") or ten of them ("1990s"). */
+    class Filter(private val year: String = "", private val res: Int = 0, private val dual: Boolean = false, private val clean: Boolean = false, val hide: Boolean = false) {
+        private val decade = year.endsWith("s"); private val from = year.removeSuffix("s").toIntOrNull() ?: 0
+        val any: Boolean get() = from > 0 || res > 0 || dual || clean || hide
+        fun ok(t: Title, seen: Set<String>): Boolean {
+            if (from > 0) { val e = maxOf(t.year, t.end); if (if (decade) e < from || t.year > from + 9 || t.year == 0 else from < t.year || from > e) return false }
+            return !(res > 0 && t.res < res) && !(dual && !t.audio.contains("Audio")) && !(clean && t.cam) && !(hide && t.id in seen)
+        }
+    }
     private val details = ConcurrentHashMap<String, Pair<Long, Title>>()
     @Volatile private var homeCache: Pair<Long, String>? = null
 
@@ -236,9 +259,9 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     }
 
     // ---- one title with its files, fresh from the server
-    fun detail(id: String): Title? {
+    fun detail(id: String, fresh: Long = 10 * 60_000L): Title? {
         val t = state.byId[id] ?: return null
-        details[id]?.let { if (System.currentTimeMillis() - it.first < 10 * 60_000) return it.second }
+        details[id]?.let { if (System.currentTimeMillis() - it.first < fresh) return it.second }
         val s = state.shelves.values.first { it.cat.key == t.cat }
         val files = if (t.dir.endsWith("/")) Net.tree(t.host, t.dir, 1) else listOf(Remote(t.dir, t.added, 1_000_000_000L))
         val full = Parse.build(s.cat, t.host, s.root, files, true).firstOrNull { it.id == id } ?: throw java.io.IOException("This title is no longer on the server.")
@@ -249,8 +272,10 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
 
     // ---- answers for the pages, in the same shape as the website's /api
     private fun card(b: StringBuilder, i: Title, s: State, vararg more: Any?) = Json.obj(b,
-        "id", i.id, "title", i.title, "year", i.year.takeIf { it > 0 }, "end", i.end.takeIf { it > 0 }, "cat", i.cat, "catLabel", s.label(i.cat), "res", i.res, "cam", i.cam,
+        "id", i.id, "seen", (i.id in seenNow()).takeIf { it }, "title", i.title, "year", i.year.takeIf { it > 0 }, "end", i.end.takeIf { it > 0 }, "cat", i.cat, "catLabel", s.label(i.cat), "res", i.res, "cam", i.cam,
         "audio", i.audio, "show", i.show, "n", i.n, "added", i.added, "rank", i.rank.takeIf { i.cat == "imdb" && it > 0 }, "art", hash(i.poster).substring(0, 6), "pic", i.poster.isNotEmpty(), *more)
+    @Volatile private var seen: Pair<Long, Set<String>>? = null
+    private fun seenNow(): Set<String> { seen?.let { if (System.currentTimeMillis() - it.first < 1500) return it.second }; return watched().also { seen = Pair(System.currentTimeMillis(), it) } }
     private fun cards(l: List<Title>, s: State) = Json.arr(l) { b, i -> card(b, i, s) }
 
     fun unique(l: List<Title>, limit: Int, perCat: Int = Int.MAX_VALUE): List<Title> {
@@ -275,29 +300,32 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
         return l.sortedByDescending { it.first }.map { it.second }
     }
 
-    fun status(): String { val s = state; val b = StringBuilder()
+    fun status(): String { val s = shown; val b = StringBuilder()
         Json.obj(b, "name", name, "version", version, "titles", s.titles.size, "syncing", syncing, "lastSync", lastSync, "fresh", fresh, "error", error,
             "cats", Json.arr(s.cats) { x, c -> Json.obj(x, "key", c.key, "label", c.label, "group", c.group, "count", s.byCat[c.key]!!.size) }); return b.toString() }
 
-    fun played() { homeCache = null }
+    fun played() { homeCache = null; seen = null }
     fun home(): String {
         homeCache?.let { if (System.currentTimeMillis() - it.first < 60_000) return it.second }
-        val s = state; val v = version; val trend = trending(s)
+        val s = shown; val v = version; val o = only; val out = if (hideWatched()) seenNow() else emptySet(); fun List<Title>.left() = if (out.isEmpty()) this else filter { it.id !in out }
+        val trend = trending(s).left()
         class Row(val key: String, val title: String, val more: String?, val l: List<Title>)
         val rows = arrayListOf(Row("trending", "Trending now", null, unique(trend, 24, 5)),
-            Row("recent", "Recently uploaded", "/recent", unique(s.titles.filter { it.cat != "tutorial" }.sortedByDescending { it.added }, 30)))
-        for (c in s.cats) { val l = s.byCat[c.key]!!; rows.add(Row(c.key, c.label, "/c/${c.key}", unique(if (c.key == "imdb") l.sortedBy { it.rank } else l.sortedByDescending { it.added }, 24))) }
+            Row("recent", "Recently uploaded", "/recent", unique(s.titles.filter { it.cat != "tutorial" }.left().sortedByDescending { it.added }, 30)))
+        for (c in s.cats) { val l = s.byCat[c.key]!!.left(); if (l.isEmpty()) continue; rows.add(Row(c.key, c.label, "/c/${c.key}", unique(if (c.key == "imdb") l.sortedBy { it.rank } else l.sortedByDescending { it.added }, 24))) }
         val b = StringBuilder()
         Json.obj(b, "hero", Json.arr(unique(trend.filter { !it.cam }, 6, 2)) { x, i -> card(x, i, s, "seasons", if (i.show) i.seasons else 0) },
             "rows", Json.arr(rows) { x, r -> Json.obj(x, "key", r.key, "title", r.title, "more", r.more, "items", cards(r.l, s)) })
-        return b.toString().also { if (v == version) homeCache = Pair(System.currentTimeMillis(), it) }
+        return b.toString().also { if (v == version && o == only) homeCache = Pair(System.currentTimeMillis(), it) }
     }
 
-    fun list(cat: String, sub: String, sort: String, page: Int, size: Int = 60): String {
-        val s = state; var l = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles.filter { it.cat != "tutorial" }
+    fun list(cat: String, sub: String, sort: String, page: Int, f: Filter = Filter(), size: Int = 60): String {
+        val s = shown; var l = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles.filter { it.cat != "tutorial" }
         val yr = Regex("^\\d{4}")
         val subs = if (cat.isEmpty()) emptyList() else l.map { it.sub }.filter { it.isNotEmpty() }.distinct().sortedWith { a, b -> if (yr.containsMatchIn(a) && yr.containsMatchIn(b)) b.compareTo(a) else a.compareTo(b, true) }
         if (sub.isNotEmpty()) l = l.filter { it.sub == sub }
+        val years = l.map { it.year }.filter { it > 0 }.distinct().sortedDescending()
+        val hide = f.hide || hideWatched(); if (f.any || hide) { val w = seenNow(); l = l.filter { f.ok(it, w) && !(hide && it.id in w) } }
         l = when (sort) {
             "title" -> l.sortedWith { a, b -> Parse.natural(a.title, b.title) }
             "year" -> l.sortedWith(compareByDescending<Title> { it.year }.thenByDescending { it.added })
@@ -305,15 +333,35 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
             else -> l.sortedByDescending { it.added }
         }
         if (cat.isEmpty()) l = unique(l, 600)
-        val b = StringBuilder(); Json.obj(b, "total", l.size, "subs", Json.arr(subs) { x, i -> Json.str(x, i) }, "items", cards(l.drop(page * size).take(size), s)); return b.toString()
+        val b = StringBuilder(); Json.obj(b, "total", l.size, "subs", Json.arr(subs) { x, i -> Json.str(x, i) }, "years", Json.arr(years) { x, i -> x.append(i) }, "items", cards(l.drop(page * size).take(size), s)); return b.toString()
     }
 
-    fun cards(ids: List<String>): String { val s = state; return cards(ids.mapNotNull { s.byId[it] }, s).s.toString() }
+    /**
+     * Something for tonight: a good copy, not seen yet. For someone who has watched a few things it follows them:
+     * first what people with the same taste liked ([similar], from TMDB), then the same section, kind and years.
+     */
+    fun random(cat: String, f: Filter, recent: List<String> = emptyList(), similar: (Title) -> List<Pair<String, Int>> = { emptyList() }): String {
+        val s = shown; val w = seenNow(); val known = recent.toSet()
+        val pool = (if (cat.isEmpty()) s.titles else s.byCat[cat] ?: emptyList()).filter { it.poster.isNotEmpty() && it.id !in w && it.id !in known && f.ok(it, w) && it.cat != "tutorial" && it.cat != "wrestling" }
+        val good = pool.filter { !it.cam && it.res >= 720 && it.year > 0 }
+        val taste = recent.take(30).mapNotNull { s.byId[it] }.filter { cat.isEmpty() || it.cat == cat }; var t: Title? = null
+        if (taste.size >= 3) {
+            // What was watched lately counts more.
+            fun one() = taste[(Math.random() * Math.random() * taste.size).toInt()]
+            val names = HashMap<String, MutableList<Title>>(); for (x in good) names.getOrPut(x.key) { ArrayList(1) }.add(x)
+            for (i in 0..1) { if (t != null) break; t = similar(one()).flatMap { (n, y) -> names[norm(n)].orEmpty().filter { y == 0 || abs(it.year - y) <= 1 } }.distinct().randomOrNull() }
+            if (t == null) { val a = one(); val kind = good.filter { it.cat == a.cat && it.show == a.show }; t = kind.filter { abs(it.year - a.year) <= 6 }.ifEmpty { kind }.randomOrNull() }
+        }
+        t = t ?: good.filter { cat.isNotEmpty() || !it.show }.ifEmpty { pool }.randomOrNull(); val b = StringBuilder(); Json.obj(b, "id", t?.id ?: ""); return b.toString()
+    }
 
-    fun search(q: String, cat: String, limit: Int): String {
-        val s = state; val terms = norm(q).split(' ').filter { it.isNotEmpty() }
+    fun cards(ids: List<String>): String { val s = shown; return cards(ids.mapNotNull { s.byId[it] }, s).s.toString() }
+
+    fun search(q: String, cat: String, limit: Int, f: Filter = Filter()): String {
+        val s = shown; val terms = norm(q).split(' ').filter { it.isNotEmpty() }
         if (terms.isEmpty()) return "{\"total\":0,\"items\":[]}"
-        val pool = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles
+        var pool = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles
+        if (f.any) { val w = seenNow(); pool = pool.filter { f.ok(it, w) } }
         var hits = match(pool, terms); var fixed: String? = null
         if (hits.isEmpty()) {
             val t2 = terms.map { t -> if (t.length < 4 || t in s.words) t else closest(t, s.words) ?: t }
@@ -366,7 +414,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     }
 
     fun item(id: String): String? {
-        val d = detail(id) ?: return null; val s = state; val i = s.byId[id] ?: d
+        val s = shown; val i = s.byId[id] ?: return null; val d = detail(id) ?: return null
         val groups = ArrayList<Pair<String, ArrayList<Video>>>()
         for (f in d.files) { if (groups.isEmpty() || groups.last().first != f.group) groups.add(Pair(f.group, ArrayList())); groups.last().second.add(f) }
         val like = unique(s.byCat[i.cat]!!.filter { it.id != id && it.sub == i.sub && it.poster.isNotEmpty() }.sortedWith(compareBy<Title> { abs(it.year - i.year) }.thenByDescending { it.added }), 18)

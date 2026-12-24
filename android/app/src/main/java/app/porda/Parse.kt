@@ -118,7 +118,7 @@ object Parse {
         return t.replace(B4, "").replace(SPACES, " ").trim().ifEmpty { s }
     }
 
-    private val EP1 = Regex("\\bS(\\d{1,2})[\\s._-]*E(\\d{1,4})", RegexOption.IGNORE_CASE)
+    private val EP1 = Regex("\\bS(\\d{1,2})[\\s._-]*E(\\d{1,4})(?:[\\s._-]*E(\\d{1,4})\\b)?", RegexOption.IGNORE_CASE)
     private val EP2 = Regex("\\b(\\d{1,2})x(\\d{2,3})\\b")
     private val L1 = Regex("^\\[[^\\]]*\\]\\s*")
     private val L2 = Regex("\\s*[\\[(]?\\b(2160|1080|720|576|480)p\\b.*$", RegexOption.IGNORE_CASE)
@@ -130,6 +130,30 @@ object Parse {
         val pretty = base.replace(L1, "").replace(DOTS, " ").replace(L2, "").replace(L3, "").replace(SPACES, " ").replace(L4, "").trim().ifEmpty { base }
         return Pair(pretty, m?.groupValues?.get(2)?.toIntOrNull())
     }
+
+    private val SEASON = Regex("\\b(?:season|series)\\s*0*(\\d{1,2})\\b", RegexOption.IGNORE_CASE)
+    private val NUMBERS = listOf(Regex("\\b(?:ep|episode|e)[\\s._-]*0*(\\d{1,4})\\b", RegexOption.IGNORE_CASE), Regex("\\s-\\s*0*(\\d{1,4})(?:v\\d)?(?=\\s|$|\\[|\\()"), Regex("^0*(\\d{1,3})(?=\\s|$)"), Regex("\\s0*(\\d{1,3})$"))
+    /** Sections where a bare number in a file name is an episode. */
+    private val COUNTED = setOf("tv", "korean", "anime")
+    /** "Season 1 Episode 2" instead of the name of the series again and again. The same rules are in lib/parse.mjs. */
+    private fun episodes(cat: Category, title: String, l: List<Video>): List<Video> {
+        class N(val season: Int?, val ep: String?, val sure: Boolean)
+        val ns = l.map { f ->
+            val base = f.name.replace(EXT, ""); val m = EP1.find(base) ?: EP2.find(base); val season = SEASON.find(f.group)?.groupValues?.get(1)?.toInt() ?: m?.groupValues?.get(1)?.toInt()
+            if (EXTRA.containsMatchIn(f.group)) N(null, null, false)
+            else if (m != null) { val to = m.groupValues.getOrNull(3).orEmpty(); N(season, m.groupValues[2].toInt().toString() + if (to.isEmpty()) "" else "-" + to.toInt(), true) }
+            else N(season, if (cat.key in COUNTED) NUMBERS.firstNotNullOfOrNull { it.find(f.label) }?.groupValues?.get(1)?.toInt()?.toString() else null, false)
+        }
+        val same = HashMap<String, Int>(); l.forEachIndexed { i, f -> if (!ns[i].sure && ns[i].ep != null) { val k = f.group + "|" + ns[i].ep + "|" + f.res; same[k] = (same[k] ?: 0) + 1 } }
+        val again = Regex("^" + title.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.joinToString("[^\\p{L}\\p{N}]+") { Regex.escape(it) } + "[^\\p{L}\\p{N}]*", RegexOption.IGNORE_CASE)
+        return l.mapIndexed { i, f ->
+            val n = ns[i]; val text = if (n.ep != null && (n.sure || same[f.group + "|" + n.ep + "|" + f.res] == 1)) (if (n.season != null) "Season ${n.season} " else "") + "Episode ${n.ep}" else f.label.replace(again, "").ifEmpty { f.label }
+            Video(f.id, f.href, f.name, text, n.ep?.substringBefore('-')?.toInt() ?: f.ep, f.group, f.res, f.size, f.subs)
+        }
+    }
+    private val PAREN = Regex("\\([^)]*\\)")
+    /** An episode with its folder, without saying the season twice. */
+    fun full(group: String, label: String): String = if (group.isEmpty()) label else if (label.startsWith("Season ")) label + (PAREN.find(group)?.let { " " + it.value } ?: "") else "$group, $label"
 
     private val YT = Regex("[(\\[]?(19|20)\\d\\d[)\\]]?|\\d{3,4}p|&|before", RegexOption.IGNORE_CASE)
     private fun hasText(s: String) = s.replace(YT, "").trim().length > 2
@@ -190,7 +214,7 @@ object Parse {
             if (full) t.files = g.files.map { f ->
                 val (label, ep) = label(f.name); val base = f.name.replace(EXT, "")
                 Video(hash(host + f.href), f.href, f.name, label, ep, f.rel, res(f.name), f.size, (subs[f.dir] ?: emptyList<Sub>()).filter { g.files.size == 1 || it.name.startsWith(base) })
-            }
+            }.let { l -> if (t.show) episodes(cat, t.title, l) else l }
             out.add(t)
         }
         return out

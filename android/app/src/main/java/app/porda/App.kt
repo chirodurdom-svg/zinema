@@ -15,6 +15,9 @@ class App : Application() {
     lateinit var settings: Settings; private set
     lateinit var downloads: Downloads; private set
     lateinit var updates: Updates; private set
+    lateinit var profiles: Profiles; private set
+    lateinit var gate: Gate; private set
+    lateinit var about: About; private set
     val ready = CountDownLatch(1)
     val isTv: Boolean by lazy { (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback") }
     val version: String by lazy { try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" } }
@@ -28,19 +31,24 @@ class App : Application() {
             health.caught(t, e)
             usual?.uncaughtException(t, e)
         }
-        store = Store(File(filesDir, "progress.json"))
-        settings = Settings(this)
+        settings = Settings(this); profiles = Profiles(this, settings); settings.who = profiles.current.id
+        store = Store(filesDir, settings.who)
+        gate = Gate(this); about = About(File(cacheDir, "about2"), { settings["tmdb"].ifEmpty { getString(R.string.tmdb) } })
         downloads = Downloads(this)
         updates = Updates(this)
         library = Library(File(filesDir, "library"), name = getString(R.string.app_name), snapshot = { (assets.list("library") ?: emptyArray()).map { n -> Pair(n, { assets.open("library/$n") }) } })
-        library.plays = { store.plays(it) }
+        library.plays = { store.plays(it) }; library.watched = { store.watched() }; library.hideWatched = { settings.on("hidewatched") }; library.only = profiles.sections()
+        Episodes.plan(this)
         thread(name = "library") { try { library.load() } finally { ready.countDown() } }
     }
+
+    /** Another person, or other rules for the kids profile: everything personal is read again. */
+    fun applyProfile() { settings.who = profiles.current.id; store.use(settings.who); library.only = profiles.sections(); library.played() }
 
     /** Looks for new uploads, at most once in ten minutes unless asked. */
     fun refresh(force: Boolean = false) {
         if (library.syncing || (!force && System.currentTimeMillis() - library.lastSync < 10 * 60_000)) return
-        thread(name = "sync", priority = Thread.MIN_PRIORITY) { ready.await(60, TimeUnit.SECONDS); health.mark("sync"); try { val new = library.sync(force); health.mark("sync done, changed $new ${library.error}") } catch (e: Throwable) { health.mark("sync failed $e") } }
+        thread(name = "sync", priority = Thread.MIN_PRIORITY) { ready.await(60, TimeUnit.SECONDS); health.mark("sync"); try { val new = library.sync(force); health.mark("sync done, changed $new ${library.error}"); if (library.error.isEmpty()) Episodes.check(this) } catch (e: Throwable) { health.mark("sync failed $e") } }
     }
 }
 

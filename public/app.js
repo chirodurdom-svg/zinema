@@ -2,8 +2,14 @@ import { openPlayer, esc, get, clock } from '/player.js';
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), q = $('#q'), scope = $('#scope');
 let status = { cats: [] }, version = 0, run = 0, closePlayer = null, heroTimer = 0, watcher = null, behind = null;
 // In the Android app the pages are the same, but playing, progress and downloads belong to the phone.
-const native = window.Native || null, OWN = ['progress', 'eps', 'at'];
-const store = { read(k, d) { if (native && OWN.includes(k)) return JSON.parse(native.state())[k] ?? d; try { return JSON.parse(localStorage.getItem('porda.' + k)) ?? d; } catch { return d; } }, write(k, v) { try { localStorage.setItem('porda.' + k, JSON.stringify(v)); } catch {} } };
+const native = window.Native || null, OWN = ['progress', 'eps', 'at', 'list', 'watched', 'searches'];
+const store = { read(k, d) { if (native && OWN.includes(k)) return JSON.parse(native.state())[k] ?? d; try { return JSON.parse(localStorage.getItem('porda.' + k)) ?? d; } catch { return d; } }, write(k, v) { if (native && OWN.includes(k)) return native.put(k, JSON.stringify(v)); try { localStorage.setItem('porda.' + k, JSON.stringify(v)); } catch {} } };
+if (native) try { const old = JSON.parse(localStorage.getItem('porda.list') || '[]'); if (old.length && !store.read('list', []).length) store.write('list', old); localStorage.removeItem('porda.list'); } catch {}
+const people = () => JSON.parse(native.profiles());
+const kid = () => !!native && people().kids;
+/** The choices of the filter, as they travel in the address and to the phone. */
+const FILTER = ['y', 'r', 'd', 'nc', 'h'];
+const chosen = (p) => FILTER.filter((k) => p.get(k)).map((k) => `&${k}=${encodeURIComponent(p.get(k))}`).join('');
 const MINE = native ? 'watchlist' : 'my list';
 const label = (k) => status.cats.find((c) => c.key === k)?.label || k;
 const size = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : Math.round(b / 1e6) + ' MB');
@@ -19,7 +25,7 @@ main.addEventListener('error', (e) => {
   setTimeout(() => { if (i.isConnected) i.src = i.src.replace(/&try=\d+$/, '') + '&try=' + (n + 1); }, 2000 * (n + 1));
 }, true);
 function card(i, { progress, href, remove, cat = true } = {}) {
-  return `<a class="card" href="${href || '/t/' + i.id}" title="${esc(i.title)}"><div class="pic">${picture(i)}${i.cam ? '<span class="tag cam">CAM</span>' : ''}${i.res && !remove ? `<span class="tag">${resName(i.res)}</span>` : ''}${remove ? `<button class="x" data-remove="${i.id}" aria-label="Remove ${esc(i.title)}">×</button>` : ''}${progress ? `<div class="bar2"><i style="width:${progress}%"></i></div>` : ''}</div>
+  return `<a class="card" href="${href || '/t/' + i.id}" title="${esc(i.title)}"><div class="pic">${picture(i)}${i.cam ? '<span class="tag cam">CAM</span>' : ''}${i.seen ? `<span class="tag seen" title="Watched">${pic(ICONS.check)}</span>` : ''}${i.res && !remove ? `<span class="tag">${resName(i.res)}</span>` : ''}${remove ? `<button class="x" data-remove="${i.id}" aria-label="Remove ${esc(i.title)}">×</button>` : ''}${progress ? `<div class="bar2"><i style="width:${progress}%"></i></div>` : ''}</div>
   <h3>${esc(i.title)}</h3><p>${[i.rank && '#' + i.rank, years(i), cat && esc(i.catLabel)].filter(Boolean).join(' · ')}</p></a>`;
 }
 const strip = (items, o) => `<div class="track"><button class="arrow l" aria-label="Scroll back" tabindex="-1" disabled>‹</button><div class="strip">${items.map((i) => card(i, typeof o === 'function' ? o(i) : o)).join('')}</div><button class="arrow r" aria-label="Scroll forward" tabindex="-1">›</button></div>`;
@@ -33,29 +39,39 @@ const pages = {
     const [h, going] = await Promise.all([get('/api/home'), last.length ? get('/api/cards?ids=' + last.map((x) => x[0]).join()) : []]);
     if (!h.hero.length && !h.rows.some((r) => r.items.length)) return `<div class="page"><h1>Getting the list of films</h1><p class="note">The first time takes about 15 seconds. This page fills in by itself.</p></div>`;
     return `<section class="hero" aria-label="Highlights">${h.hero.map((i, n) => `<div class="slide ${n ? '' : 'on'}"><img alt="" ${n ? 'loading="lazy"' : ''} src="/frame/${i.id}?w=1600"><div class="in"><img alt="" src="/img/${i.id}?w=640&v=${i.art}2"><div><h1>${esc(i.title)}</h1><div class="facts">${facts(i)}</div><div class="go"><a class="btn main" href="/watch/${i.id}">Play</a><a class="btn" href="/t/${i.id}">Details</a></div></div></div></div>`).join('')}
-      <div class="dots">${h.hero.map((i, n) => `<button data-slide="${n}" class="${n ? '' : 'on'}" aria-label="${esc(i.title)}"><i></i></button>`).join('')}</div></section>`
+      <div class="dots">${h.hero.map((i, n) => `<button data-slide="${n}" class="${n ? '' : 'on'}" aria-label="${esc(i.title)}"><i></i></button>`).join('')}</div></section>${native ? `<div class="quick"><button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button></div>` : ''}`
       + row('Continue watching', going, '', (i) => { const p = seen[i.id]; return { progress: Math.max(2, Math.round((p.t / p.d) * 100)), href: `/watch/${i.id}/${p.f}`, remove: true }; })
       + h.rows.map((r) => row(r.title, r.items, r.more, { cat: !r.more?.startsWith('/c/') })).join('');
   },
+  // -- lists
   async c([key], p) { return listing(label(key), key, p); },
   async recent(_, p) { return listing('Recently uploaded', '', p); },
   async downloads() {
     if (!native) return pages.home();
     const size1 = (n) => (n > 1e9 ? (n / 1e9).toFixed(2) + ' GB' : Math.round(n / 1e6) + ' MB');
-    const say = { queued: 'Waiting', running: 'Downloading', paused: 'Paused', failed: 'Stopped', done: 'Ready to watch without internet' };
+    const say = { queued: 'Waiting', held: 'Waits until 1:00 at night', running: 'Downloading', paused: 'Paused', failed: 'Stopped', done: 'Downloaded' };
     const line = (d) => { const p = d.size ? Math.min(100, Math.floor((d.got / d.size) * 100)) : 0, b = (a, t, c = '') => `<button class="btn ${c}" data-dl="${a}" data-file="${d.id}">${t}</button>`;
       return `<div class="dl ${picked.has(d.id) ? 'picked' : ''}" data-row="${d.id}">${picking ? `<button class="tick" role="checkbox" aria-checked="${picked.has(d.id)}" aria-label="Select ${esc(d.name)}"></button>` : ''}<a class="pic" href="/t/${d.title}"><b></b><img alt="" src="/img/${d.title}?w=320"></a><div class="t"><h3>${esc(d.name)}</h3><p>${[d.label, d.state === 'done' ? size1(d.size) : `${size1(d.got)} of ${size1(d.size)}`, d.state === 'running' && d.speed ? size1(d.speed) + '/s' : ''].filter(Boolean).map(esc).join(' · ')}</p>
-        ${d.state === 'done' ? '' : `<div class="meter"><i style="width:${p}%"></i></div>`}<p>${say[d.state]}${d.state === 'done' ? '' : `, ${p}%`}${d.error ? `. ${esc(d.error)}` : ''}</p>
-        <div class="go">${d.state === 'done' ? b('play', 'Play', 'main') : d.state === 'running' || d.state === 'queued' ? b('pause', 'Pause') : b('resume', 'Resume')}</div></div>${picking ? '' : `<button class="bin" data-dl="delete" data-file="${d.id}" aria-label="Delete ${esc(d.name)} ${esc(d.label)}">${TAB.bin}</button>`}</div>`; };
+        ${d.state === 'done' ? '' : `<div class="meter"><i style="width:${p}%"></i></div>`}<p>${say[d.held ? 'held' : d.state]}${d.state === 'done' ? '' : `, ${p}%`}${d.error ? `. ${esc(d.error)}` : ''}</p>
+        <div class="go">${d.state === 'done' ? b('play', 'Play', 'main') : d.held ? b('resume', 'Download now') : d.state === 'running' || d.state === 'queued' ? b('pause', 'Pause') : b('resume', 'Resume')}</div></div>${picking ? '' : `<button class="bin" data-dl="delete" data-file="${d.id}" aria-label="Delete ${esc(d.name)} ${esc(d.label)}">${TAB.bin}</button>`}</div>`; };
+    const open = new Set();
+    /** Episodes of one season that were downloaded together: one entry, which opens. */
+    const bundle = (k, l) => { l = [...l].reverse(); const n = (f) => l.reduce((x, d) => x + f(d), 0), size = n((d) => d.size), got = n((d) => d.got), done = l.filter((d) => d.state === 'done').length, speed = n((d) => (d.state === 'running' ? d.speed : 0)), busy = l.some((d) => ['running', 'queued'].includes(d.state) && !d.held), stuck = l.some((d) => !['done', 'running', 'queued'].includes(d.state) || d.held), bad = l.find((d) => d.error)?.error, on = open.has(k), b = (a, t, c = '') => `<button class="btn ${c}" data-set="${a}" data-key="${esc(k)}">${t}</button>`;
+      return `<div class="dl set0"><a class="pic" href="/t/${l[0].title}"><b></b><img alt="" src="/img/${l[0].title}?w=320"></a><div class="t"><h3>${esc(l[0].name)}</h3><p>${esc(l[0].part)}, ${done === l.length ? `${done} episodes, ${size1(size)}` : `${done} of ${l.length} episodes`}</p>
+        ${done === l.length ? '' : `<div class="meter"><i style="width:${size ? Math.floor((got / size) * 100) : 0}%"></i></div><p>${size1(got)} of ${size1(size)}${speed ? `, ${size1(speed)}/s` : ''}${bad ? `. ${esc(bad)}` : ''}</p>`}
+        <div class="go">${done ? b('play', 'Play', 'main') : ''}${busy ? b('pause', 'Pause') : stuck ? b('resume', 'Resume') : ''}${b('open', on ? 'Close' : 'Episodes')}</div></div><button class="bin" data-set="delete" data-key="${esc(k)}" aria-label="Delete ${esc(l[0].name)} ${esc(l[0].part)}">${TAB.bin}</button></div>${on ? `<div class="inset">${l.map(small).join('')}</div>` : ''}`; };
+    const small = (d) => { const p = d.size ? Math.min(100, Math.floor((d.got / d.size) * 100)) : 0; return `<div class="ep" data-row="${d.id}"><button data-dl="${d.state === 'done' ? 'play' : d.held || !['running', 'queued'].includes(d.state) ? 'resume' : 'pause'}" data-file="${d.id}"><b>${esc(d.label)}</b><small>${d.state === 'done' ? size1(d.size) : `${say[d.held ? 'held' : d.state]}, ${p}%`}</small></button><button class="bin" data-dl="delete" data-file="${d.id}" aria-label="Delete ${esc(d.label)}">${TAB.bin}</button></div>`; };
+    const key = (d) => d.title + '|' + d.part;
+    const shape = (l) => { if (picking) return l.map(line).join(''); const m = new Map(); l.forEach((d) => { const k = d.part ? key(d) : d.id; m.has(k) ? m.get(k).push(d) : m.set(k, [d]); }); return [...m].map(([k, x]) => (x.length > 1 ? bundle(k, x) : line(x[0]))).join(''); };
     let last = '', show = 'all', picking = false; const picked = new Set();
     const kinds = { all: ['All', () => true], active: ['Active', (d) => !['done', 'failed'].includes(d.state)], done: ['Completed', (d) => d.state === 'done'], failed: ['Failed', (d) => d.state === 'failed'] };
-    const none = { all: ['Nothing downloaded yet', 'Open a title and choose “Download”.'], active: ['Nothing is downloading', 'New downloads show their progress here.'], done: ['No completed downloads', 'Finished films can be watched without internet.'], failed: ['No failed downloads', 'Every download finished cleanly.'] };
-    const draw = (force) => { const l = JSON.parse(native.downloads()).filter((d) => !binned.has(d.id)), key = JSON.stringify(l); if (key === last && !force) return; last = key; const on = document.activeElement?.dataset, f = on?.dl && [on.dl, on.file];
+    const none = { all: ['Nothing downloaded yet', 'Open a title and choose “Download”.'], active: ['Nothing is downloading', ''], done: ['No completed downloads', ''], failed: ['No failed downloads', ''] };
+    const draw = (force) => { const l = JSON.parse(native.downloads()).filter((d) => !binned.has(d.id)), now = JSON.stringify(l); if (now === last && !force) return; last = now; const on = document.activeElement?.dataset, f = on?.dl && [on.dl, on.file];
       const done = l.filter(kinds.done[1]), mine = l.filter(kinds[show][1]);
       $('#dsum').textContent = `${done.length} completed · ${size1(done.reduce((n, d) => n + d.size, 0))} on this device`;
       for (const id of picked) if (!mine.some((d) => d.id === id)) picked.delete(id);
       $('#dpick').innerHTML = !mine.length ? '' : picking ? `<button class="btn" data-pick="all">${picked.size === mine.length ? 'Select none' : 'Select all'}</button><button class="btn warn" data-pick="delete" ${picked.size ? '' : 'disabled'}>Delete${picked.size ? ` (${picked.size})` : ''}</button><button class="btn" data-pick="done">Close</button>` : '<button class="btn" data-pick="start">Select</button>';
-      $('#dls').innerHTML = mine.length ? mine.map(line).join('') : empty(GET, ...none[show]); if (f) ($(`[data-dl="${f[0]}"][data-file="${f[1]}"]`) || $(`[data-file="${f[1]}"]`))?.focus(); };
+      $('#dls').innerHTML = mine.length ? shape(mine) : empty(GET, ...none[show]); if (f) ($(`[data-dl="${f[0]}"][data-file="${f[1]}"]`) || $(`[data-file="${f[1]}"]`))?.focus(); };
     after = () => { draw(); heroTimer = setInterval(() => { if (!document.hidden) draw(); }, 1000);
       $('#wifi').onchange = (e) => native.setWifiOnly(e.target.checked);
       main.onclick = (e) => { const k = e.target.closest('[data-kind]'); if (k) { show = k.dataset.kind; main.querySelectorAll('[data-kind]').forEach((x) => x.classList.toggle('on', x === k)); return draw(true); }
@@ -66,6 +82,11 @@ const pages = {
         if (p) return draw(true);
         const at = e.target.closest('[data-row]')?.dataset.row;
         if (picking && at) { e.preventDefault(); e.stopPropagation(); picked.has(at) ? picked.delete(at) : picked.add(at); return draw(true); }
+        const set = e.target.closest('[data-set]'); if (set) { const k = set.dataset.key, l = JSON.parse(native.downloads()).filter((d) => key(d) === k && !binned.has(d.id)).reverse(), w = set.dataset.set;
+          if (w === 'open') open.has(k) ? open.delete(k) : open.add(k); else if (w === 'delete') bin(l.map((d) => d.id));
+          else if (w === 'play') { const seen = store.read('eps', {}), ready = l.filter((d) => d.state === 'done'); native.download('play', (ready.find((d) => (seen[d.id] || 0) < 95) || ready[0]).id); }
+          else l.filter((d) => (w === 'pause' ? ['running', 'queued'].includes(d.state) : d.held || !['done', 'running', 'queued'].includes(d.state))).forEach((d) => native.download(w, d.id));
+          return draw(true); }
         const b = e.target.closest('[data-dl]'); if (!b) return; const { dl, file } = b.dataset;
         if (dl === 'delete') bin([file]); else native.download(dl, file); draw(true); };
       redraw = () => $('#dls') && draw(true);
@@ -78,32 +99,35 @@ const pages = {
     if (!native) return pages.home();
     const seen = store.read('progress', {}), ids = Object.keys(seen).sort((a, b) => seen[b].at - seen[a].at).slice(0, 200), l = ids.length ? await get('/api/cards?ids=' + ids.join()) : [];
     const when = (t) => { const d = new Date(t), day = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5); return day <= 0 ? 'Today' : day === 1 ? 'Yesterday' : d.toLocaleDateString('en', { day: 'numeric', month: 'long' }); };
-    return `<div class="page">${shelfTabs('/history')}${l.length ? `<div class="grid">${l.map((i) => { const p = seen[i.id]; return card({ ...i, catLabel: p.done ? 'Watched' : when(p.at) }, { progress: p.done ? 100 : Math.max(2, Math.round((p.t / p.d) * 100)), remove: true }); }).join('')}</div>` : empty(TAB.clock, 'Nothing watched yet', 'Films you start show up here, with where you left them.')}</div>`;
+    return `<div class="page">${shelfTabs('/history')}${l.length ? `<div class="grid">${l.map((i) => { const p = seen[i.id]; return card({ ...i, catLabel: p.done ? 'Watched' : when(p.at) }, { progress: p.done ? 100 : Math.max(2, Math.round((p.t / p.d) * 100)), remove: true }); }).join('')}</div>` : empty(TAB.clock, 'Nothing watched yet', '')}</div>`;
   },
   async settings([tab = 'player']) {
     if (!native) return pages.home();
-    const v = JSON.parse(native.settings()), tabs = { profile: ['Profile', TAB.person], player: ['Player', TAB.play], downloads: ['Downloads', TAB.Downloads], app: ['App', TAB.gear] };
+    const v = JSON.parse(native.settings()), who = people(); if (who.kids) tab = 'profile'; const tabs = who.kids ? { profile: ['Profile', TAB.person] } : { profile: ['Profile', TAB.person], player: ['Player', TAB.play], downloads: ['Downloads', TAB.Downloads], app: ['App', TAB.gear] };
     const row = (o) => { const [kind, key, icon, title, text = ''] = o, on = key === 'wifi' ? v.wifi : v[key] === '1', id = 'set-' + key;
       const body = `<i class="tile">${pic(icon)}</i><span class="t"><b>${title}</b>${text ? `<small>${esc(text)}</small>` : ''}</span>`;
       return kind === 'switch' ? `<label class="set">${body}<span class="switch"><input type="checkbox" id="${id}" data-switch="${key}" ${on ? 'checked' : ''}></span></label>` : `<button class="set" data-row-act="${kind}" data-key="${key}">${body}<em>${esc(o[5] ?? '')}</em>${kind === 'plain' ? '' : '<u>›</u>'}</button>`; };
     const pick = (key, icon, title, text) => ['pick', key, icon, title, text, (PICKS[key].find((x) => x[0] === v[key]) || [0, v[key]])[1]];
     const block = (name, tone, rows, extra = '') => `<section class="sets ${tone}"><h2>${name}</h2><div>${rows.map(row).join('')}${extra}</div></section>`;
     let html;
+    const persons = () => `<section class="sets"><h2>${who.kids ? 'Leave the kids profile' : 'Who is watching'}</h2><div class="people">${who.all.map((x) => `<div><button class="person ${x.id === who.now ? 'on' : ''}" data-person="${x.id}"><span class="face">${face(x)}</span><b>${esc(x.name || (x.id === 'main' ? 'Main' : x.kids ? 'Kids' : 'No name'))}</b>${x.kids ? '<small>Kids</small>' : ''}</button>${!who.kids && x.id !== 'main' && x.id !== who.now ? `<button class="bin" data-unperson="${x.id}" aria-label="Remove this profile">${TAB.bin}</button>` : ''}</div>`).join('')}</div>
+        ${who.kids ? '' : `<div>${[['do', 'addperson', ICONS.plus, 'Add a profile', 'Own history and watchlist'], ['do', 'addkid', ICONS.kid, 'Add a kids profile', 'Animation only, PIN to leave'], ['switch', 'kidsanime', ICONS.kid, 'Anime & Cartoon for kids too', 'Not all anime is for children'], ['do', 'pin', ICONS.lock, who.pin ? 'Change the PIN' : 'Set a PIN']].map(row).join('')}</div>`}</section>`;
     if (tab === 'profile') html = `<section class="sets"><h2>Your avatar</h2><div class="who"><span class="face big">${face(v)}</span><b class="myname ${v.name ? '' : 'none'}">${esc(v.name || 'Your name')}</b><button class="round" id="rename" aria-label="Change your name">${pic(ICONS.pencil)}</button></div>
-        <div class="faces">${FACES.map((f, i) => `<button class="face ${v.avatar === String(i) ? 'on' : ''}" data-face="${i}" aria-label="Avatar ${i + 1}">${face({ avatar: String(i) })}</button>`).join('')}</div><div>${row(['do', 'photo', ICONS.photo, 'Change photo', 'Pick one from this phone. It stays on this phone.'])}</div></section>
-        <section class="sets"><h2>Theme</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${v.theme === k ? 'on' : ''}"><i style="background:linear-gradient(135deg,${t[1]},${t[3]})"></i>${t[0]}</button>`).join('')}</div></section>`;
-    else if (tab === 'player') html = block('Playback', 'a', [['switch', 'autonext', ICONS.next, 'Autoplay next episode', 'Starts the next episode when one ends'], ['switch', 'pip', ICONS.pip, 'Picture-in-Picture', 'Float the video when you leave the app'], ['switch', 'background', ICONS.sound, 'Background play', 'Keep the sound playing when you leave the app'],
-        pick('fit', ICONS.fit, 'Screen fit'), pick('speed', ICONS.speed, 'Default speed'), pick('skip', ICONS.skip, 'Skip step'), pick('audio', ICONS.note, 'Preferred audio', 'Used when a film has this language'), pick('audiosync', ICONS.ears, 'Audio sync'),
-        ['switch', 'timeleft', ICONS.clock, 'Show time left', '−22:15 instead of the total length'], ['switch', 'rotlock', ICONS.turn, 'Rotation lock', 'The picture does not flip when you lie down']])
+        <div class="faces">${FACES.map((f, i) => `<button class="face ${v.avatar === String(i) ? 'on' : ''}" data-face="${i}" aria-label="Avatar ${i + 1}">${face({ avatar: String(i) })}</button>`).join('')}</div><div>${row(['do', 'photo', ICONS.photo, 'Change photo', ''])}</div></section>${persons()}
+        <section class="sets"><h2>Theme</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${v.theme === k ? 'on' : ''}"><i style="background:${t[1]}"></i>${t[0]}</button>`).join('')}</div></section>`;
+    else if (tab === 'player') html = block('Playback', 'a', [['switch', 'autonext', ICONS.next, 'Autoplay next episode'], ['switch', 'pip', ICONS.pip, 'Picture-in-Picture', 'Small window when you leave the app'], ['switch', 'background', ICONS.sound, 'Background play', 'Sound only, when you leave the app'],
+        pick('fit', ICONS.fit, 'Screen fit'), pick('speed', ICONS.speed, 'Default speed'), pick('skip', ICONS.skip, 'Skip step'), pick('audio', ICONS.note, 'Preferred audio', ''), pick('audiosync', ICONS.ears, 'Audio sync'),
+        ['switch', 'nightsound', ICONS.moon, 'Night mode for sound', 'Voices up, music and effects down'], ['switch', 'boost', ICONS.sound, 'Volume above 100%', 'Up to 200%. Can distort.'], ['switch', 'preview', ICONS.photo, 'Pictures on the seek bar', ''],
+        ['switch', 'timeleft', ICONS.clock, 'Show time left', '−22:15 instead of the total length'], ['switch', 'rotlock', ICONS.turn, 'Rotation lock', '']])
       + block('Slide and tap shortcuts', 'b', [['switch', 'gbright', ICONS.sun, 'Brightness', 'Left side, slide up or down'], ['switch', 'gvolume', ICONS.sound, 'Volume', 'Right side, slide up or down'], ['switch', 'gseek', ICONS.swipe, 'Swipe to seek', 'Slide left or right'], ['switch', 'gtap', ICONS.skip, 'Double-tap to skip', 'Left side back, right side forward'], ['switch', 'ghold', ICONS.finger, 'Hold for speed', 'Press and hold to play fast'], pick('holdspeed', ICONS.speed, 'Hold speed')])
-      + block('Buttons on the player', 'a', [['switch', 'block', ICONS.lock, 'Lock'], ['switch', 'bmute', ICONS.mute, 'Mute'], ['switch', 'bskip', ICONS.skip, 'Back and forward', 'Both sides of the play button'], ['switch', 'baudio', ICONS.note, 'Audio language'], ['switch', 'bsubs', ICONS.text, 'Subtitles'], ['switch', 'bfit', ICONS.fit, 'Screen size'], ['switch', 'bmore', ICONS.speed, 'Speed and audio sync'], ['switch', 'bpip', ICONS.pip, 'Picture-in-Picture']])
-      + block('Subtitles', 'c', [['switch', 'suboff', ICONS.text, 'Subtitles off by default', 'On: they never start by themselves. Off: your last language is used.']], `<div class="look"><span id="look">This is how your subtitles will look</span></div>` + [pick('subsize', ICONS.size, 'Subtitle size'), pick('subcolor', ICONS.drop, 'Text color'), pick('subpos', ICONS.updown, 'Position'), pick('subback', ICONS.text, 'Background'), pick('subedge', ICONS.size, 'Edge style')].map(row).join(''))
-      + block('Reset', 'd', [['do', 'resetplayer', ICONS.reset, 'Reset player settings', 'Back to the defaults. History and downloads stay.']]);
+      + block('Buttons on the player', 'a', [['switch', 'block', ICONS.lock, 'Lock'], ['switch', 'bmute', ICONS.mute, 'Mute'], ['switch', 'bskip', ICONS.skip, 'Back and forward', ''], ['switch', 'baudio', ICONS.note, 'Audio language'], ['switch', 'bsubs', ICONS.text, 'Subtitles'], ['switch', 'bfit', ICONS.fit, 'Screen size'], ['switch', 'bmore', ICONS.speed, 'More', ''], ['switch', 'bpip', ICONS.pip, 'Picture-in-Picture'], ['switch', 'bsleep', ICONS.moon, 'Sleep timer'], ['switch', 'blist', ICONS.lines, 'Episode list']])
+      + block('Subtitles', 'c', [['switch', 'suboff', ICONS.text, 'Subtitles off by default', '']], `<div class="look"><span id="look">This is how your subtitles will look</span></div>` + [pick('subsize', ICONS.size, 'Subtitle size'), pick('subcolor', ICONS.drop, 'Text color'), pick('subpos', ICONS.updown, 'Position'), pick('subback', ICONS.text, 'Background'), pick('subedge', ICONS.size, 'Edge style')].map(row).join(''))
+      + block('Reset', 'd', [['do', 'resetplayer', ICONS.reset, 'Reset player settings', 'History and downloads stay']]);
     else if (tab === 'downloads') { const used = JSON.parse(native.downloads()).reduce((n, d) => n + d.got, 0), free = v.free;
       html = block('Downloads', 'a', [['plain', 'storage', ICONS.folder, 'Storage', `${gb(used)} used by downloads${free >= 0 ? ` · ${gb(free)} free` : ''}`]], (free >= 0 ? `<div class="meter"><i style="width:${Math.max(1, (used / (used + free || 1)) * 100)}%"></i></div>` : '')
-        + [['place', 'place', ICONS.folder, 'Download location', 'New downloads go here. Older ones stay where they are.', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', 'Never use mobile data for downloads'], ['do', 'screenoff', ICONS.battery, 'Download with screen off', 'Lets Android keep downloading in your pocket', v.screenoff ? 'On' : 'Turn on'], pick('connections', ICONS.lines, 'Connections per file')].map(row).join('')); }
-    else html = block('App', 'a', [['do', 'sync', ICONS.reset, 'Look for new uploads', status.lastSync ? 'Last looked ' + new Date(status.lastSync).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : 'Not yet today'], ['do', 'clearhistory', ICONS.clock, 'Clear history', 'Forgets what you watched and where you stopped'], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. They load again when needed.`], ['plain', 'version', ICONS.info, 'Version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'The app closed by itself before, so pages are drawn in a slower, safer way. Tap to go back to normal.']] : [])])
-      + block('Updates', 'b', [['switch', 'autoupdate', ICONS.reset, 'Check for updates automatically', 'Looks on GitHub when the app opens'], ['do', 'update', ICONS.get, 'Check for updates']]);
+        + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('connections', ICONS.lines, 'Connections per file'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); }
+    else html = block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'sync', ICONS.reset, 'Look for new uploads', status.lastSync ? 'Last looked ' + new Date(status.lastSync).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : 'Not yet today'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, 'Version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
+      + block('Updates', 'b', [['switch', 'autoupdate', ICONS.reset, 'Check for updates automatically', ''], ['do', 'update', ICONS.get, 'Check for updates']]);
     after = () => {
       const look = $('#look'); if (look) { look.style.cssText = `font-size:${17 * v.subsize / 100}px;color:#${v.subcolor};bottom:${[12, 26, 46][v.subpos] ?? 12}px;background:${['none', '#0000008c', '#000'][v.subback] ?? 'none'};text-shadow:${{ shadow: '2px 2px 3px #000,0 0 2px #000', outline: '1.5px 0 #000,-1.5px 0 #000,0 1.5px #000,0 -1.5px #000', none: 'none' }[v.subedge]}`; }
       const again = () => { const y = scrollY; render(y); };
@@ -115,17 +139,25 @@ const pages = {
       if ($('#rename')) $('#rename').onclick = () => rename(v.name, (n) => { native.set('name', n); dress(); again(); });
       main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); };
       main.onclick = (e) => {
+        const per = e.target.closest('[data-person]')?.dataset.person, un = e.target.closest('[data-unperson]')?.dataset.unperson;
+        if (per) { if (per !== who.now) switchTo(per); return; }
+        if (un) return sheet('Remove this profile and its history?', [['yes', 'Yes, remove'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') { say(native.person('remove', un, '') || 'Profile removed'); again(); } });
         const f = e.target.closest('[data-face]'), t = e.target.closest('[data-theme]'), b = e.target.closest('[data-row-act]');
         if (f) { native.set('avatar', f.dataset.face); dress(); return again(); }
         if (t) { native.set('theme', t.dataset.theme); dress(); return again(); }
         if (!b || b.dataset.rowAct === 'plain') return; const { rowAct, key } = b.dataset, title = $('b', b).textContent;
         if (rowAct === 'pick') return sheet(title, PICKS[key].some((x) => x[0] === v[key]) ? PICKS[key] : [[v[key], v[key]], ...PICKS[key]], v[key], (x) => { native.set(key, x); again(); });
         if (rowAct === 'place') return sheet(title, [...v.places.map((p) => [p.id, p.name, p.free >= 0 ? gb(p.free) + ' free' : '']), ['new', 'Pick a folder…', 'Files there also show in other apps, and stay when this app is removed']], v.place, (x) => { if (x === 'new') native.act('folder'); else { native.set('place', x); again(); } });
+        if (key === 'pin') return newPin(again);
+        if (key === 'addperson') return prompt1('Name of the new profile', {}, (n) => { say(native.person('add', '0', n) || 'Profile added'); again(); });
+        if (key === 'addkid') { const add = () => prompt1('Name of the child', {}, (n) => { say(native.person('add', '1', n) || 'Kids profile added'); again(); }); return who.pin ? add() : newPin(add); }
+        if (key === 'tmdb') return prompt1('TMDB key', { max: 600, note: `Make a free account on themoviedb.org, open Settings, API, and paste the API key here. It stays on this phone. ${v.tmdbready ? 'Leave it empty to use the one that comes with the app.' : 'Leave it empty to switch this off.'}` }, (k) => { say('Checking…'); setTimeout(() => { say(native.tmdb(k) || (k || v.tmdbready ? 'Ratings are on' : 'Ratings are off')); again(); }, 50); });
+        if (key === 'restore') return sheet('Replace history, watchlists and profiles?', [['yes', 'Yes, choose the file'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') native.act('restore'); });
         if (['resetplayer', 'clearhistory'].includes(key)) return sheet(title + '?', [['yes', key === 'clearhistory' ? 'Yes, clear it' : 'Yes, reset'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') { native.act(key); again(); say('Done'); } });
         native.act(key); if (key === 'update') return; if (key === 'sync') say('Looking for new uploads'); if (key === 'clearpictures') { say('Posters cleared'); again(); }
       };
     };
-    return `<div class="page"><header class="sethead"><a class="round" href="/" aria-label="Back">${pic('<path d="m14.500 6-6 6 6 6"/>'.replace('500', '5'))}</a><div><h1>Settings</h1><p>Make ${brand()} yours</p></div></header><nav class="tabs four" aria-label="Settings">${Object.entries(tabs).map(([k, [t, i]]) => `<a href="/settings/${k}" data-swap class="${k === tab ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>${html}<p class="ver">${brand()} ${esc(v.version)}</p></div>`;
+    return `<div class="page"><header class="sethead"><a class="round" href="/" aria-label="Back">${pic('<path d="m14.500 6-6 6 6 6"/>'.replace('500', '5'))}</a><div><h1>Settings</h1></div></header><nav class="tabs four" aria-label="Settings">${Object.entries(tabs).map(([k, [t, i]]) => `<a href="/settings/${k}" data-swap class="${k === tab ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>${html}<p class="ver">${brand()} ${esc(v.version)}</p></div>`;
   },
   async g([name]) {
     const keys = group(name).map((c) => c.key), h = await get('/api/home');
@@ -138,19 +170,28 @@ const pages = {
   async search(_, p) {
     const text = p.get('q') || '', c = p.get('c') || '';
     if (!text.trim()) return c ? pages.c([c], new URLSearchParams()) : pages.home();
-    const r = await get(`/api/search?limit=180&q=${encodeURIComponent(text)}${c ? '&cat=' + c : ''}`), where = c ? ` in ${esc(label(c))}` : '';
+    const r = await get(`/api/search?limit=180&q=${encodeURIComponent(text)}${c ? '&cat=' + c : ''}${chosen(p)}`), where = c ? ` in ${esc(label(c))}` : '';
     const all = c ? `<button data-everywhere>Search all sections</button>` : '';
-    if (!r.total) return `<div class="page"><header><h1>No match${where}</h1></header><p class="note">Nothing is called “${esc(text)}”. ${all || 'Try fewer words, or another spelling.'}</p></div>`;
-    return `<div class="page"><header><h1>${esc(r.fixed || text)}</h1><span class="count">${r.total.toLocaleString('en')} found${where}</span></header>${r.fixed ? `<p class="note">Nothing is called “${esc(text)}”, so these match “${esc(r.fixed)}”.</p>` : ''}<div class="grid">${r.items.map((i) => card(i, { cat: !c })).join('')}</div>${all ? `<p class="note" style="margin-top:28px">${all}</p>` : ''}</div>`;
+    if (native) after = () => { main.onclick = (e) => { if (e.target.closest('[data-filter]')) filterSheet(null, p); }; };
+    if (!r.total) return `<div class="page">${native && chosen(p) ? tools(p) : ''}<header><h1>No match${where}</h1></header><p class="note">Nothing is called “${esc(text)}”. ${all || 'Try fewer words, or another spelling.'}</p></div>`;
+    return `<div class="page"><header><h1>${esc(r.fixed || text)}</h1><span class="count">${r.total.toLocaleString('en')} found${where}</span></header>${r.fixed ? `<p class="note">Nothing is called “${esc(text)}”, so these match “${esc(r.fixed)}”.</p>` : ''}${native ? tools(p) : ''}<div class="grid">${r.items.map((i) => card(i, { cat: !c })).join('')}</div>${all ? `<p class="note" style="margin-top:28px">${all}</p>` : ''}</div>`;
   },
   async t([id]) {
     const d = await get('/api/item?id=' + id), p = store.read('progress', {})[id], mine = store.read('list', []).includes(id), eps = store.read('eps', {});
     const all = d.groups.flatMap((g) => g.files), many = all.length > 1; let cur = Math.max(0, d.groups.findIndex((g) => g.files.some((f) => f.id === p?.f)));
     const resume = p && !p.done && all.find((f) => f.id === p.f);
     const files = (g) => g.files.map((f, n) => `<a class="file" href="/watch/${id}/${f.id}"><span class="n">${d.show ? f.ep ?? n + 1 : n + 1}</span><span class="t">${esc(f.label)}${eps[f.id] ? `<i style="--p:${eps[f.id]}%"></i>` : ''}</span><span class="s z">${resName(f.res)}</span><span class="s">${size(f.size)}</span><button class="get" data-get="${f.id}" data-of="${id}" aria-label="Download ${esc(f.label)}" title="Download">${GET}</button></a>`).join('');
-    after = () => { main.onclick = (e) => { const b = e.target.closest('[data-group]'); if (!b) return; cur = +b.dataset.group; $('.chips .on', main)?.classList.remove('on'); b.classList.add('on'); $('#files').innerHTML = files(d.groups[cur]); }; };
+    const several = native && many;
+    after = () => { if (native) about(id); main.onclick = (e) => {
+      if (e.target.closest('#season')) {
+        const line = (g) => `${g.files.length} ${d.show ? g.files.length === 1 ? 'episode' : 'episodes' : 'files'}, ${gb(g.files.reduce((n, f) => n + f.size, 0))}`, take = (l) => { const m = native.season(id, l.map((f) => f.id).join()); say(m.startsWith('+') ? `${m.slice(1)} added to Downloads` : m, 'Open', () => nav('/downloads')); };
+        return sheet('Download', [...d.groups.map((g, n) => [String(n), g.name || (d.show ? 'All episodes' : 'All files'), line(g)]), ...(d.groups.length > 1 ? [['all', 'Everything', line({ files: all })]] : [])], '', (x) => take(x === 'all' ? all : d.groups[+x].files));
+      }
+      const w = e.target.closest('[data-seen]'); if (w) { const l = store.read('watched', []), on = isSeen(id); if (on) { store.write('watched', l.filter((x) => x !== id)); if (store.read('progress', {})[id]?.done) native.forget(id); } else store.write('watched', [id, ...l]); w.lastChild.textContent = on ? 'Mark as watched' : 'Watched'; w.classList.toggle('ticked', !on); return; }
+      const b = e.target.closest('[data-group]'); if (!b) return; cur = +b.dataset.group; $('.chips .on', main)?.classList.remove('on'); b.classList.add('on'); $('#files').innerHTML = files(d.groups[cur]); }; };
     return `<section class="head"><img class="bg" alt="" src="/frame/${id}?w=1600&soft=1"><div class="in"><div class="pic">${picture(d, 640)}</div><div><h1>${esc(d.title)}</h1><div class="facts">${facts({ ...d, seasons: d.show ? d.groups.length : 0 })}<a href="/c/${d.cat}">${esc(d.catLabel)}</a></div>
-      <div class="go"><a class="btn main" href="/watch/${id}${resume ? '/' + p.f : ''}">${resume ? `Resume${d.show ? ' ' + esc(short(resume)) : ''} at ${clock(p.t)}` : 'Play'}</a><button class="btn" data-mine="${id}">${mine ? `Remove from ${MINE}` : `Add to ${MINE}`}</button>${many ? '' : `<button class="btn" data-get="${all[0].id}" data-of="${id}">Download (${size(all[0].size)})</button>`}</div></div></div></section>
+      <div class="go"><a class="btn main" href="/watch/${id}${resume ? '/' + p.f : ''}">${resume ? `Resume${d.show ? ' ' + esc(short(resume)) : ''} at ${clock(p.t)}` : 'Play'}</a><button class="btn" data-mine="${id}">${mine ? `Remove from ${MINE}` : `Add to ${MINE}`}</button>${native ? `<button class="btn ${isSeen(id) ? 'ticked' : ''}" data-seen>${pic(ICONS.check)}<span>${isSeen(id) ? 'Watched' : 'Mark as watched'}</span></button>` : ''}${several ? '<button class="btn" id="season">Download</button>' : ''}${many ? '' : `<button class="btn" data-get="${all[0].id}" data-of="${id}">Download (${size(all[0].size)})</button>`}</div></div></div></section>
+      <section class="about" id="about" hidden></section>
       ${many ? `<section class="files">${d.groups.length > 1 ? `<div class="chips">${d.groups.map((g, n) => `<button data-group="${n}" class="${n === cur ? 'on' : ''}">${esc(g.name || 'Main')}</button>`).join('')}</div>` : `<h2>${d.show ? 'Episodes' : 'Versions and parts'}</h2>`}<div id="files">${files(d.groups[cur])}</div></section>` : ''}
       ${row('Also available as', d.also)}${row(d.sub ? `More from ${d.sub}` : 'More like this', d.like, '', { cat: false })}`;
   },
@@ -169,24 +210,25 @@ const ICONS = { next: '<path d="M6 5v14l9-7zM18 5v14"/>', pip: '<rect x="3" y="5
   note: '<circle cx="8" cy="17" r="3"/><path d="M11 17V5l7-1v4"/>', ears: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', turn: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1 1M17 17l1 1M18 6l-1 1M7 17l-1 1"/>',
   swipe: '<path d="M4 9h15l-3-3M20 15H5l3 3"/>', finger: '<path d="M9 13V6a1.500 1.500 0 0 1 3 0v5l5 1c1 .300 2 1 2 3l-1 6h-7l-4-6z"/>'.replace(/(\.\d)00/g, '$1'), zoom: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', text: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h7"/>', size: '<path d="M3 7h10M8 7v11M14 12h7M17.500 12v6"/>'.replace('500', '5'), drop: '<path d="M12 3c4 5 6 7 6 10a6 6 0 0 1-12 0c0-3 2-5 6-10z"/>',
   updown: '<path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/>', reset: '<path d="M5 12a7 7 0 1 0 3-5.700M8 3v4h4"/>'.replace('700', '7'), folder: '<path d="M3 6h6l2 2h10v11H3z"/>', wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 13a8 8 0 0 1 12 0M9.500 16.500a4 4 0 0 1 5 0M12 20h.010"/>'.replace(/500/g, '5'), battery: '<rect x="7" y="5" width="10" height="16" rx="2"/><path d="M10 5V3h4v2M10 12h4M12 10v4"/>', lines: '<rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/><path d="M7 7.500h2M7 16.500h2"/>'.replace(/500/g, '5'),
+  dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/>', funnel: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>', check: '<path d="m5 12 5 5 9-10"/>', star: '<path d="m12 4 2.4 5.2 5.6.6-4.200 3.800 1.200 5.600-5-2.900-5 2.900 1.200-5.600L4 9.800l5.600-.600z"/>'.replace(/(\.\d)00/g, '$1'), moon: '<path d="M19 14.500A8 8 0 0 1 9.500 5a8 8 0 1 0 9.500 9.500z"/>'.replace(/500/g, '5'), bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1h-15zM10 21h4"/>'.replace('500', '5'), plus: '<path d="M12 5v14M5 12h14"/>', kid: '<circle cx="12" cy="12" r="8"/><path d="M9 10h.01M15 10h.01M8.500 14a4.500 4.500 0 0 0 7 0"/>'.replace(/500/g, '5'), mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', mute: '<path d="M4 9v6h4l5 4V5L8 9zM16 10l5 5M21 10l-5 5"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', get: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>', photo: '<path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3"/>', info: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.010"/>' };
 const PICKS = {
   fit: [['0', 'Best fit'], ['1', 'Fit screen'], ['2', 'Fill'], ['3', '16:9'], ['4', 'Center']], speed: ['0.5', '0.75', '1', '1.25', '1.5', '2'].map((x) => [x, x + '×']), skip: ['5', '10', '15', '30'].map((x) => [x, x + ' sec']), holdspeed: ['1.5', '2', '3'].map((x) => [x, x + '×']),
   audio: [['', 'Auto'], ...['Hindi', 'English', 'Bengali', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Korean', 'Japanese', 'Chinese', 'Spanish', 'French', 'Turkish'].map((x) => [x, x])], audiosync: [-500, -250, -100, 0, 100, 250, 500].map((x) => [String(x), x ? `${Math.abs(x) / 1000} s ${x > 0 ? 'later' : 'earlier'}` : 'In sync']),
   subsize: [['75', 'Small'], ['100', 'Normal'], ['133', 'Large'], ['175', 'Very large']], subcolor: [['FFFFFF', 'White'], ['FFE14D', 'Yellow'], ['7CF5FF', 'Light blue'], ['8DF59B', 'Green']], subpos: [['0', 'Normal'], ['1', 'Higher'], ['2', 'Highest']], subback: [['0', 'None'], ['1', 'Half dark'], ['2', 'Black']], subedge: [['shadow', 'Shadow'], ['outline', 'Outline'], ['none', 'None']],
-  connections: [['0', 'Auto (4)'], ['1', '1'], ['2', '2'], ['4', '4'], ['8', '8']],
+  connections: [['0', 'Auto (8)'], ['1', '1'], ['4', '4'], ['8', '8'], ['16', '16']],
 };
 // name, accent, text on the accent, ground, raised, raised more, lines
-const THEMES = { amber: ['Amber', '#f4b63f', '#1b1303', '#0c0f14', '#161b23', '#212834', '#2b3340'], red: ['Deep Red', '#f2656c', '#240507', '#140c0e', '#22161a', '#302026', '#3f2a31'], blue: ['Royal Blue', '#7f9dff', '#081235', '#0b0f1b', '#151b2c', '#1f2840', '#2b3653'], green: ['Emerald', '#3fc992', '#03190f', '#0a1310', '#14211c', '#1d2f28', '#294037'], graphite: ['Graphite', '#c9ced8', '#15181d', '#0f1012', '#1a1c20', '#26292e', '#34383f'] };
+const THEMES = { light: ['Blue', '#64b5ff', '#06182b', '#0c0f14', '#161b23', '#212834', '#2b3340'], amber: ['Amber', '#f4b63f', '#1b1303', '#0c0f14', '#161b23', '#212834', '#2b3340'], red: ['Red', '#f2656c', '#240507', '#140c0e', '#22161a', '#302026', '#3f2a31'], blue: ['Navy', '#7f9dff', '#081235', '#0b0f1b', '#151b2c', '#1f2840', '#2b3653'], green: ['Emerald', '#3fc992', '#03190f', '#0a1310', '#14211c', '#1d2f28', '#294037'], graphite: ['Graphite', '#c9ced8', '#15181d', '#0f1012', '#1a1c20', '#26292e', '#34383f'] };
 const FACES = [['🦁', '#f7a12b', '#e4572e'], ['👑', '#2e86de', '#5f4bd8'], ['🦸', '#12a594', '#1b84d6'], ['🧕', '#3d5a80', '#1f7a6b'], ['👸', '#f39c4a', '#e0564f'], ['🐼', '#6c7a89', '#2f3b4a'], ['🦊', '#ff9f45', '#c44536'], ['🐯', '#ffc145', '#d9822b'], ['🤖', '#38b6c8', '#3056a8'], ['👻', '#8e7bef', '#4b3a9b'], ['🚀', '#3a6ea5', '#1b2a49'], ['⚽', '#39a86b', '#14573a']];
-const face = (v) => (v.avatar.startsWith('photo') ? `<img alt="" src="/avatar?v=${v.avatar}">` : (([e, a, b]) => `<i style="background:linear-gradient(135deg,${a},${b})">${e}</i>`)(FACES[+v.avatar] || FACES[0]));
+const face = (v) => (v.avatar.startsWith('photo') ? `<img alt="" src="/avatar?who=${v.id || ''}&v=${v.avatar}">` : (([e, , b]) => `<i style="background:${b}">${e}</i>`)(FACES[+v.avatar] || FACES[0]));
 /** The name with its red Z, wherever it is written. */
 const brand = () => { const n = status.name || 'Zinema'; return `<span class="brand"><i>${esc(n[0])}</i>${esc(n.slice(1))}</span>`; };
 const gb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB');
 /** Colours and avatar, as chosen in Settings. */
 function dress() {
-  if (!native) return; const v = JSON.parse(native.settings()), t = THEMES[v.theme] || THEMES.amber, st = document.documentElement.style;
+  if (!native) return; const v = JSON.parse(native.settings()), t = THEMES[v.theme] || THEMES.light, st = document.documentElement.style;
   ['--amber', '--ink', '--bg', '--up', '--up2', '--line'].forEach((k, i) => st.setProperty(k, t[i + 1])); st.setProperty('--glow', t[1] + '2e'); $('meta[name=theme-color]').content = t[3];
   const m = $('#me'); if (m) { m.innerHTML = face(v); m.setAttribute('aria-label', (v.name ? v.name + ', ' : '') + 'settings'); }
 }
@@ -206,11 +248,19 @@ function over(cls, html, from = document.activeElement) {
   shutSheet = () => { shutSheet = null; d.remove(); if (then) then(); else from?.focus?.(); };
   return { d, close: (f) => { then = f; history.back(); } };
 }
-function rename(now, done) {
-  const o = over('sheet', `<form role="dialog" aria-modal="true" aria-label="Your name"><h2>Your name</h2><input maxlength="24" autocomplete="off" aria-label="Your name" value="${esc(now)}"><div class="go"><button class="btn" type="button">Cancel</button><button class="btn save">Save</button></div></form>`), i = $('input', o.d);
-  i.focus(); i.select(); o.d.onclick = (e) => { if (e.target === o.d || e.target.closest('[type=button]')) o.close(); };
+/** Asks for one line of text. */
+function prompt1(title, { value = '', note = '', max = 24, pin = false, save = 'Save', extra = '' }, done) {
+  const o = over('sheet', `<form role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${note ? `<p class="note">${note}</p>` : ''}<input ${pin ? 'type="password" inputmode="numeric" pattern="[0-9]*"' : ''} maxlength="${max}" autocomplete="off" aria-label="${esc(title)}" value="${esc(value)}"><div class="go">${extra}<button class="btn" type="button" data-no>Cancel</button><button class="btn save">${save}</button></div></form>`), i = $('input', o.d);
+  i.focus(); i.select(); o.d.onclick = (e) => { if (e.target === o.d || e.target.closest('[data-no]')) o.close(); if (e.target.closest('[data-forgot]')) o.close(() => native.act('forgotpin')); };
   $('form', o.d).onsubmit = (e) => { e.preventDefault(); const n = i.value.trim(); o.close(() => done(n)); };
 }
+const rename = (now, done) => prompt1('Your name', { value: now }, done);
+const FORGOT = '<button class="btn" type="button" data-forgot>Forgot</button>';
+function newPin(then) {
+  const next = (old) => prompt1('New PIN', { pin: true, max: 8, note: '4 to 8 digits. It is asked when someone leaves a kids profile.' }, (a) => prompt1('Type it once more', { pin: true, max: 8 }, (b) => { const m = a !== b ? 'The two were not the same' : native.person('pin', old, a); say(m || 'PIN saved'); if (!m) then?.(); }));
+  if (people().pin) prompt1('Current PIN', { pin: true, max: 8, save: 'Next', extra: FORGOT }, next); else next('');
+}
+function switchTo(id) { const go = (pin) => { const m = native.person('switch', id, pin); if (m) say(m); }; if (people().kids && people().pin) prompt1('PIN to leave the kids profile', { pin: true, max: 8, save: 'Open', extra: FORGOT }, go); else go(''); }
 /** Choosing the part of a photo: drag to move, two fingers or the slider to zoom. The phone cuts it out of the full picture. */
 function crop(stamp) {
   const o = over('crop', `<div role="dialog" aria-modal="true" aria-label="Your photo"><h2>Move and zoom</h2><div class="hole"><img alt="" draggable="false" src="/pick?v=${stamp}"></div><label>${pic(ICONS.zoom)}<input type="range" min="1" max="5" step="0.01" value="1" aria-label="Zoom"></label><div class="go"><button class="btn" data-c="no">Cancel</button><button class="btn save" data-c="yes" disabled>Use photo</button></div></div>`);
@@ -235,24 +285,44 @@ function crop(stamp) {
 if (native) addEventListener('photopicked', () => { if (!shutSheet) crop(Date.now()); });
 const shelfTabs = (at) => `<nav class="tabs" aria-label="Your films">${[['/downloads', 'Downloads', TAB.Downloads], ['/history', 'History', TAB.clock], ['/mylist', 'Watchlist', TAB.heart]].map(([u, t, i]) => `<a href="${u}" class="${u === at ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>`;
 const empty = (icon, title, text) => `<div class="empty"><i>${icon}</i><h2>${title}</h2><p>${text}</p></div>`;
+const isSeen = (id) => store.read('watched', []).includes(id) || !!store.read('progress', {})[id]?.done;
+/** Rating, story and cast; the page is complete without them. */
+async function about(id) {
+  const me = run; let a; try { a = await get('/api/about?id=' + id); } catch { return; }
+  const box = $('#about'); if (me !== run || !box || !(a.story || a.rating || a.cast?.length)) return;
+  const time = a.minutes ? `${a.minutes >= 60 ? Math.floor(a.minutes / 60) + ' h ' : ''}${a.minutes % 60 ? (a.minutes % 60) + ' min' : ''}` : '';
+  box.innerHTML = `<div class="facts">${a.rating && a.votes > 4 ? `<b class="rate">${pic(ICONS.star)}${a.rating.toFixed(1)}</b>` : ''}${[time, ...(a.genres || [])].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('')}</div>${a.story ? `<p>${esc(a.story)}</p>` : ''}${a.by ? `<p class="by">Directed by <b>${esc(a.by)}</b></p>` : ''}${a.cast?.length ? `<ul>${a.cast.map((c) => `<li><b>${esc(c.name)}</b>${c.as ? `<span>${esc(c.as)}</span>` : ''}</li>`).join('')}</ul>` : ''}<small>Rating, story and cast: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</small>`;
+  box.hidden = false;
+}
+const tools = (p, dice) => { const n = FILTER.filter((k) => p.get(k)).length; return `<div class="quick"><button class="btn ${n ? 'ticked' : ''}" data-filter>${pic(ICONS.funnel)}Filter${n ? ` (${n})` : ''}</button>${dice ? `<button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button>` : ''}</div>`; };
+async function lucky(cat = '', p = new URLSearchParams()) { try { say('Looking for something'); const { id } = await get(`/api/random?cat=${cat}${chosen(p)}`); if (id) { $('#toast').hidden = true; nav('/t/' + id); } else say('Nothing left to suggest here'); } catch { say('That did not work. Try again'); } }
+function filterSheet(years, p) {
+  const now = new Date().getFullYear(), y = years || Array.from({ length: now - 1979 }, (_, i) => now - i), tens = [...new Set(y.map((n) => Math.floor(n / 10) * 10))];
+  const o = over('sheet', `<form role="dialog" aria-modal="true" aria-label="Filter"><h2>Filter</h2><label class="pickrow">Year<select name="y"><option value="">All years</option>${tens.map((n) => `<option value="${n}s">${n}s</option>`).join('')}${y.map((n) => `<option>${n}</option>`).join('')}</select></label>
+    <label class="pickrow">Quality<select name="r"><option value="">Any</option><option value="720">720p or better</option><option value="1080">1080p or better</option></select></label>${[['d', 'Dual or multi audio only'], ['nc', 'No cinema recordings (CAM)'], ['h', 'Hide what I watched']].map(([k, t]) => `<label class="switch"><span>${t}</span><input type="checkbox" name="${k}" ${p.get(k) ? 'checked' : ''}></label>`).join('')}
+    <div class="go"><button class="btn" type="button" data-reset>Reset</button><button class="btn save">Show</button></div></form>`), f = $('form', o.d);
+  f.y.value = p.get('y') || ''; f.r.value = p.get('r') || '';
+  const go = (clear) => { const n = new URLSearchParams(location.search); FILTER.forEach((k) => n.delete(k)); if (!clear) { if (f.y.value) n.set('y', f.y.value); if (f.r.value) n.set('r', f.r.value); ['d', 'nc', 'h'].forEach((k) => f[k].checked && n.set(k, '1')); } o.close(() => nav(location.pathname + (String(n) ? '?' + n : ''), true)); };
+  f.onsubmit = (e) => { e.preventDefault(); go(); }; o.d.onclick = (e) => { if (e.target.closest('[data-reset]')) go(true); else if (e.target === o.d) o.close(); };
+}
 const short = (f) => (f.ep != null ? 'episode ' + f.ep : '');
 let after = null;
 const facts = (i) => [years(i), i.seasons > 1 ? `${i.seasons} seasons` : '', i.show ? `${i.n} episodes` : '', resName(i.res), i.audio].filter(Boolean).map((x) => `<span>${esc(x)}</span>`).join('') + (i.cam ? '<span class="cam">Cinema recording</span>' : '') + (i.catLabel && !i.groups ? `<span>${esc(i.catLabel)}</span>` : '');
 
 async function listing(title, cat, p) {
-  const sub = p.get('in') || '', sort = p.get('sort') || (cat === 'imdb' ? 'rank' : 'recent'), url = (n) => `/api/list?cat=${cat}&sort=${sort}&sub=${encodeURIComponent(sub)}&page=${n}`;
+  const sub = p.get('in') || '', sort = p.get('sort') || (cat === 'imdb' ? 'rank' : 'recent'), url = (n) => `/api/list?cat=${cat}&sort=${sort}&sub=${encodeURIComponent(sub)}&page=${n}${chosen(p)}`;
   const d = await get(url(0)); let page = 0, busy = false;
   const cards = (l) => l.map((i) => card(i, { cat: !cat })).join('');
   after = () => {
     const go = (k, v) => { const n = new URLSearchParams(location.search); v ? n.set(k, v) : n.delete(k); nav(location.pathname + (String(n) ? '?' + n : ''), true); };
-    main.onclick = (e) => { const b = e.target.closest('[data-in]'); if (b) go('in', b.dataset.in); };
+    main.onclick = (e) => { const b = e.target.closest('[data-in]'); if (b) go('in', b.dataset.in); if (e.target.closest('[data-filter]')) filterSheet(d.years || [], p); if (e.target.closest('[data-lucky]')) lucky(cat, p); };
     if ($('select', main)) $('select', main).onchange = (e) => go('sort', e.target.value);
     watcher = new IntersectionObserver(async (e) => { if (!e[0].isIntersecting || busy) return; busy = true; const me = run, m = await get(url(++page)); if (me !== run) return; $('.grid', main).insertAdjacentHTML('beforeend', cards(m.items)); busy = false; if (m.items.length < 60) watcher.disconnect(); else { watcher.unobserve($('.more')); watcher.observe($('.more')); } }, { rootMargin: '1200px' });
     if (d.items.length === 60) watcher.observe($('.more'));
   };
   const sorts = { recent: 'Newest upload', year: 'Newest release', title: 'A to Z', ...(cat === 'imdb' ? { rank: 'IMDb rank' } : {}) };
   return `<div class="page"><header><h1>${esc(title)}</h1><span class="count">${cat ? d.total.toLocaleString('en') + ' titles' : ''}</span>${cat ? `<select aria-label="Sort by">${Object.entries(sorts).map(([k, v]) => `<option value="${k}" ${k === sort ? 'selected' : ''}>${v}</option>`).join('')}</select>` : ''}</header>
-    ${d.subs.length > 1 ? `<div class="chips"><button data-in="" class="${sub ? '' : 'on'}">All</button>${d.subs.map((s) => `<button data-in="${esc(s)}" class="${s === sub ? 'on' : ''}">${esc(s)}</button>`).join('')}</div>` : ''}<div class="grid">${cards(d.items)}</div><div class="more"></div></div>`;
+    ${native ? tools(p, true) : ''}${d.subs.length > 1 ? `<div class="chips"><button data-in="" class="${sub ? '' : 'on'}">All</button>${d.subs.map((s) => `<button data-in="${esc(s)}" class="${s === sub ? 'on' : ''}">${esc(s)}</button>`).join('')}</div>` : ''}${d.items.length ? '' : '<p class="note">Nothing fits. Change the filter or the section.</p>'}<div class="grid">${cards(d.items)}</div><div class="more"></div></div>`;
 }
 
 // ---- moving around
@@ -282,7 +352,7 @@ async function render(y = 0) {
   drawNav();
   let html, then; try { after = null; html = await (pages[page || 'home'] || pages.home)(rest, p); then = after; } catch (e) { html = `<div class="page"><header><h1>Could not open this page</h1></header><p class="note">${esc(e.message === 'Failed to fetch' ? native ? 'The media server did not answer. Is the phone on your home Wi-Fi?' : 'The Zinema server is not running. Start it with start.bat, then reload.' : e.message)} <a href="/">Go to the home page</a></p></div>`; }
   if (me !== run) return;
-  watcher?.disconnect(); clearInterval(heroTimer); main.onclick = null; main.innerHTML = html; then?.(); scrollTo(0, y);
+  watcher?.disconnect(); clearInterval(heroTimer); main.onclick = null; main.innerHTML = html; then?.(); scrollTo(0, y); native?.ready?.();
   if ($('.slide', main) && !matchMedia('(prefers-reduced-motion:reduce)').matches) heroTimer = setInterval(() => { if (!document.hidden && !closePlayer && !$('.hero:hover')) slide(); }, 8000);
   document.title = page === 't' || page === 'c' ? `${$('h1', main)?.textContent} – ${status.name}` : status.name || 'Zinema';
 }
@@ -319,6 +389,7 @@ function drawNav() {
   const menu = (g) => (by(g).length ? `<div><button aria-expanded="false" class="${by(g).some((x) => x.key === c) ? 'on' : ''}">${g}</button><div class="drop ${by(g).length > 5 ? 'two' : ''}">${by(g).map((x) => link(x, 1)).join('')}</div></div>` : '');
   $('#nav').innerHTML = `<a href="/" class="${at === '/' ? 'on' : ''}">Home</a>${menu('Movies')}${menu('Series')}${menu('Animation')}${by('More').map((x) => link(x)).join('')}${menu('Others')}`;
   if (dock) {
+    let n = 0; dock.querySelectorAll('a').forEach((x) => { const t = x.dataset.tab, show = ['Home', 'Downloads'].includes(t) || !status.cats.length || group(t).length > 0; x.hidden = !show; n += show; }); dock.style.gridTemplateColumns = `repeat(${n},1fr)`;
     const tab = at === '/' ? 'Home' : ['/downloads', '/history', '/mylist'].includes(at) ? 'Downloads' : at.startsWith('/g/') ? decodeURIComponent(at.slice(3)) : c ? ['Movies', 'Series', 'Animation', 'Others'].find((g) => group(g).some((x) => x.key === c)) : '';
     if (tab) dock.querySelectorAll('a').forEach((x) => { const on = x.dataset.tab === tab; x.classList.toggle('on', on); on ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); });
   }
@@ -332,6 +403,7 @@ navEl.addEventListener('click', (e) => { const b = e.target.closest('#nav>div>bu
 
 document.addEventListener('click', (e) => {
   const g = e.target.closest('[data-get]'); if (g) { e.preventDefault(); return fetchFile(g.dataset.of, g.dataset.get); }
+  if (e.target.closest('.quick [data-lucky]') && location.pathname === '/') return lucky();
   const x = e.target.closest('[data-remove]'); if (x) { e.preventDefault(); if (native) { native.forget(x.dataset.remove); x.closest('.card').remove(); return; } const p = store.read('progress', {}); delete p[x.dataset.remove]; store.write('progress', p); x.closest('.card').remove(); return; }
   const m = e.target.closest('[data-mine]'); if (m) { const id = m.dataset.mine, l = store.read('list', []), on = l.includes(id); store.write('list', on ? l.filter((i) => i !== id) : [id, ...l]); m.textContent = on ? `Add to ${MINE}` : `Remove from ${MINE}`; return; }
   const s = e.target.closest('[data-slide]'); if (s) return slide(+s.dataset.slide);
@@ -339,7 +411,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-everywhere]')) return everywhere();
   if (!e.target.closest('#nav>div')) shut();
   const a = e.target.closest('a[href^="/"]'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
-  e.preventDefault(); shut(); const u = a.getAttribute('href');
+  e.preventDefault(); shut(); const u = a.getAttribute('href'); if (u.startsWith('/t/')) keepSearch();
   if ('swap' in a.dataset) return nav(u, true);
   if (native && u.startsWith('/watch/')) { const [, , id, fid = ''] = u.split('/'); native.play(id, fid); return; }
   if (u.startsWith('/watch/')) { behind = location.href; history.replaceState({ ...history.state, y: scrollY }, ''); history.pushState({ in: 1 }, '', u); render(); } else { q.blur(); nav(u); }
@@ -370,12 +442,24 @@ history.scrollRestoration = 'manual';
 
 // ---- search: every key press searches, inside the open section when there is one
 let typing = 0;
+const live0 = () => location.pathname === '/search';
 function find(c = catNow()) {
-  const t = q.value, u = t.trim() || c ? (t.trim() ? `/search?q=${encodeURIComponent(t.trim())}${c ? '&c=' + c : ''}` : `/c/${c}`) : '/', live = location.pathname === '/search';
+  const t = q.value, u = t.trim() || c ? (t.trim() ? `/search?q=${encodeURIComponent(t.trim())}${c ? '&c=' + c : ''}${live0() ? chosen(new URLSearchParams(location.search)) : ''}` : `/c/${c}`) : '/', live = location.pathname === '/search';
   if (u === location.pathname + location.search) return; nav(u, live);
 }
 q.addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(find, 90); });
-$('#search').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(typing); find(); q.blur(); });
+$('#search').addEventListener('submit', (e) => { e.preventDefault(); clearTimeout(typing); find(); keepSearch(); q.blur(); });
+// Earlier searches, under the box while it is empty; and speaking instead of typing.
+if (native) {
+  $('#search').insertAdjacentHTML('beforeend', `<button type="button" id="mic" aria-label="Search by voice">${pic(ICONS.mic)}</button>`); $('#mic').onclick = () => native.act('voice');
+  const box = document.createElement('div'); box.id = 'recent'; box.hidden = true; $('#top').append(box);
+  const draw = () => { const l = store.read('searches', []); box.hidden = !(document.activeElement === q && !q.value.trim() && l.length); if (!box.hidden) box.innerHTML = l.map((t) => `<button type="button">${pic(ICONS.clock)}<span>${esc(t)}</span></button>`).join('') + '<button type="button" class="wipe">Clear searches</button>'; };
+  q.addEventListener('focus', draw); q.addEventListener('input', draw); q.addEventListener('blur', () => setTimeout(draw, 150));
+  box.onpointerdown = (e) => e.preventDefault();
+  box.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; if (b.className === 'wipe') { store.write('searches', []); return draw(); } q.value = b.textContent; box.hidden = true; find(); q.blur(); };
+  addEventListener('voice', (e) => { q.value = e.detail; find(); keepSearch(); });
+}
+function keepSearch() { if (!native || !live0()) return; const t = (new URLSearchParams(location.search).get('q') || '').trim(); if (t.length < 2) return; store.write('searches', [t, ...store.read('searches', []).filter((x) => x.toLowerCase() !== t.toLowerCase())].slice(0, 12)); }
 function everywhere() { if (q.value.trim()) find(''); else nav('/'); q.focus(); }
 scope.onclick = everywhere;
 addEventListener('keydown', (e) => { if (e.key === '/' && !closePlayer && !/INPUT|SELECT/.test(document.activeElement.tagName)) { e.preventDefault(); q.focus(); q.select(); } if (e.key === 'Escape') { shut(); if (document.activeElement === q) q.blur(); } });

@@ -57,7 +57,7 @@ class PlayerActivity : Activity() {
         /** The screen sizes, in the order the button goes through them. */
         private val FITS = listOf(MediaPlayer.ScaleType.SURFACE_BEST_FIT to "Best fit", MediaPlayer.ScaleType.SURFACE_FIT_SCREEN to "Fit screen", MediaPlayer.ScaleType.SURFACE_FILL to "Fill",
             MediaPlayer.ScaleType.SURFACE_16_9 to "16:9", MediaPlayer.ScaleType.SURFACE_ORIGINAL to "Center")
-        private const val RED = 0xFFF2303C.toInt()
+        private const val LINE = 0xFF64B5FF.toInt()                 // the blue of the seek bar and of what is chosen
         private const val PANEL = 0xF0141920.toInt()
         private const val DIM = 0xFFB4B9C3.toInt()
         /** Loads the video engine while the title page is being read, so Play does not have to wait for it. */
@@ -68,7 +68,7 @@ class PlayerActivity : Activity() {
     }
     /** The buttons of the notification reach the player through this. */
     object Remote { @Volatile var player: PlayerActivity? = null }
-    private class Clip(val id: String, val title: String, val name: String, val label: String, val uri: Uri, val subs: List<Uri>)
+    private class Clip(val id: String, val title: String, val name: String, val label: String, val uri: Uri, val subs: List<Uri>, val res: Int = 0, val group: String = "")
 
     private val main = Handler(Looper.getMainLooper())
     private val set by lazy { app.settings }
@@ -83,6 +83,10 @@ class PlayerActivity : Activity() {
     private var tries = 0
     private var wantPlay = true
     private var slaves = false; private var touchedAudio = false; private var touchedSubs = false
+    private var boost = 0                                         // percent above the full volume
+    private var sleepAt = 0L; private var sleepAtEnd = false
+    private var preview: Preview? = null; private lateinit var picture: android.widget.ImageView
+    private val seenFiles = ArrayList<String>()                  // downloads that were watched to the end
     private var delay = 0L; private var speed = 1f; private var fit = 0
     private var locked = false; private var shown = true; private var dragging = false
     private var savedAt = 0L; private var panel = ""; private var alive = true; private var noisy = false
@@ -91,6 +95,7 @@ class PlayerActivity : Activity() {
     private var audioDelay = 0L
     private var muted = false
     private lateinit var muteButton: ImageButton
+    private lateinit var listButton: ImageButton
     private lateinit var backButton: TextView
     private lateinit var forwardButton: TextView
 
@@ -104,6 +109,7 @@ class PlayerActivity : Activity() {
     private lateinit var bar: SeekBar
     private lateinit var playButton: ImageButton
     private lateinit var nextButton: ImageButton
+    private lateinit var prevButton: ImageButton
     private lateinit var spinner: ProgressBar
     private lateinit var hint: TextView
     private lateinit var unlock: TextView
@@ -122,7 +128,9 @@ class PlayerActivity : Activity() {
         volumeControlStream = AudioManager.STREAM_MUSIC
         fit = set.int("fit").coerceIn(0, FITS.size - 1); speed = set.float("speed").coerceIn(0.25f, 4f); audioDelay = set.int("audiosync") * 1000L
         if (set.on("rotlock")) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        set["bright"].toFloatOrNull()?.let { b -> window.attributes = window.attributes.apply { screenBrightness = b.coerceIn(0.01f, 1f) } }   // as it was left last time
         Remote.player = this
+        if (savedAt == 0L) app.health.mark("player")
         build(); setContentView(root); fullScreen()
         val again = saved?.getString("file")
         load(again ?: intent.getStringExtra("file") ?: "", saved?.getLong("time") ?: -1L)
@@ -138,14 +146,14 @@ class PlayerActivity : Activity() {
             val l: List<Clip> = try {
                 app.ready.await(60, TimeUnit.SECONDS)
                 val d = app.downloads
-                if (fromPhone) d.find(file)?.let { x -> d.ofTitle(x.title).map { Clip(it.id, it.title, it.name, it.label, d.places.uri(it.file), emptyList()) } } ?: emptyList()
+                if (fromPhone) d.find(file)?.let { x -> d.ofTitle(x.title).map { Clip(it.id, it.title, it.name, it.label, d.places.uri(it.file), emptyList(), 0, it.part) } } ?: emptyList()
                 else {
                     val t = app.library.detail(title)
                     if (t == null) { message = "This title is no longer on the server."; emptyList() }
                     else {
                         if (start.isEmpty()) start = app.store.lastFile(title).takeIf { f -> !app.store.isDone(title) && t.files.any { it.id == f } } ?: app.library.best(t)
-                        t.files.map { f -> Clip(f.id, title, t.title, if (t.show || t.n > 1) listOf(f.group, f.label).filter { it.isNotEmpty() }.joinToString(", ") else if (t.year > 0) t.year.toString() else "",
-                            d.local(f.id) ?: Uri.parse("http://${t.host}${f.href}"), f.subs.map { Uri.parse("http://${t.host}${it.href}") }) }
+                        t.files.map { f -> Clip(f.id, title, t.title, if (t.show || t.n > 1) Parse.full(f.group, f.label) else if (t.year > 0) t.year.toString() else "",
+                            d.local(f.id) ?: Uri.parse("http://${t.host}${f.href}"), f.subs.map { Uri.parse("http://${t.host}${it.href}") }, if (f.res > 0) f.res else if (t.files.size == 1) t.res else 0, f.group) }
                     }
                 }
             } catch (e: Exception) { emptyList() }
@@ -159,16 +167,42 @@ class PlayerActivity : Activity() {
         }
     }
 
-    private fun nextClip(): Clip? { val c = clips.getOrNull(at) ?: return null; val show = intent.getBooleanExtra("saved", false) || app.library.state.byId[c.title]?.show == true; return if (show) clips.getOrNull(at + 1) else null }
+    /** A subtitle file the user added to this video, kept in the app. */
+    private fun ownSub(id: String): File? = File(filesDir, "subs").listFiles()?.firstOrNull { it.nameWithoutExtension == id }
+    private fun askSub() { try { @Suppress("DEPRECATION") startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 31) } catch (e: Exception) { hint("This device cannot open files") } }
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
+        if (code == Gate.ASK) { app.gate.result(result == RESULT_OK); return }
+        val u = data?.data; val c = clips.getOrNull(at); if (code != 31 || result != RESULT_OK || u == null || c == null) return
+        thread {
+            val ok = try {
+                val name = contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } ?: ""
+                val ext = name.substringAfterLast('.', "").lowercase(); val b = contentResolver.openInputStream(u)!!.use { i -> val o = java.io.ByteArrayOutputStream(); val x = ByteArray(8192); while (o.size() < 5_000_000) { val n = i.read(x); if (n < 0) break; o.write(x, 0, n) }; o.toByteArray() }
+                if (ext !in setOf("srt", "ass", "ssa", "vtt", "sub") || b.size >= 5_000_000 || b.isEmpty()) false
+                else { val d = File(filesDir, "subs").also { it.mkdirs() }; ownSub(c.id)?.delete(); File(d, c.id + "." + ext).writeBytes(b); true }
+            } catch (e: Exception) { false }
+            main.post { if (alive) { if (ok) { hint("Subtitle added"); if (clips.getOrNull(at)?.id == c.id) begin(time) } else hint("Choose a .srt, .ass or .vtt file") } }
+        }
+    }
 
+    private fun isShow(c: Clip) = intent.getBooleanExtra("saved", false) || app.library.state.byId[c.title]?.show == true
+    private fun nextClip(): Clip? { val c = clips.getOrNull(at) ?: return null; return if (isShow(c)) clips.getOrNull(at + 1) else null }
+    /** To the episode before or after this one, where it was left. */
+    private fun go(by: Int) { if (at + by !in clips.indices) return; save(); at += by; tries = 0; begin(app.store.position(clips[at].id) * 1000L) }
+
+    /** The same video from the same second, after a choice the engine only takes at the start. */
+    private fun reload() { val w = wantPlay; save(); begin(time); wantPlay = w }
     private fun begin(from: Long) {
         val c = clips.getOrNull(at) ?: return
-        close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
-        heading.text = c.name; subheading.text = c.label; subheading.visibility = if (c.label.isEmpty()) View.GONE else View.VISIBLE
-        nextButton.visibility = if (nextClip() != null) View.VISIBLE else View.GONE
+        sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
+        heading.text = c.name; about(c, c.res)
+        val series = clips.size > 1 && (nextClip() != null || at > 0 && isShow(c))
+        for ((b, on) in listOf(prevButton to (at > 0), nextButton to (nextClip() != null))) { b.visibility = if (series) View.VISIBLE else View.GONE; b.isEnabled = on; b.isFocusable = on; b.alpha = if (on) 1f else 0.35f }
+        listButton.visibility = if (clips.size > 1 && set.on("blist")) View.VISIBLE else View.GONE
         spinner.visibility = View.VISIBLE; trouble.visibility = View.GONE
         try {
-            val v = LibVLC(this, arrayListOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook())
+            val v = LibVLC(this, arrayListOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook() + nightSound())
             vlc = v; v.setUserAgent("FilmApp", "FilmApp")
             val p = MediaPlayer(v); player = p
             if (!behind) { p.attachViews(screen, null, true, false); p.videoScale = FITS[fit].first }
@@ -188,6 +222,16 @@ class PlayerActivity : Activity() {
         wake()
     }
 
+    /** Voices stay, music and explosions go down: loud moments are held back, and the range of speech is lifted above the rest. */
+    private fun nightSound() = if (!set.on("nightsound")) emptyList() else listOf("--audio-filter=compressor", "--compressor-threshold=-24", "--compressor-ratio=6", "--compressor-knee=4", "--compressor-attack=10", "--compressor-release=250", "--compressor-makeup-gain=8")
+    private fun voices(p: MediaPlayer) {
+        if (!set.on("nightsound")) return
+        try {
+            val e = MediaPlayer.Equalizer.create(); e.preAmp = 8f
+            for (i in 0 until MediaPlayer.Equalizer.getBandCount()) { val f = MediaPlayer.Equalizer.getBandFrequency(i); e.setAmp(i, if (f < 100) -12f else if (f < 250) -6f else if (f < 450) 1f else if (f < 4000) 5f else if (f < 7000) 0f else -6f) }
+            p.setEqualizer(e)
+        } catch (x: Exception) { }
+    }
     private fun subtitleLook(): List<String> {
         val back = set.int("subback"); val edge = set["subedge"]
         return listOf("--freetype-color=" + (set["subcolor"].toIntOrNull(16) ?: 0xFFFFFF), "--freetype-background-color=0", "--freetype-background-opacity=" + (if (back == 2) 255 else if (back == 1) 140 else 0),
@@ -195,8 +239,14 @@ class PlayerActivity : Activity() {
             "--sub-margin=" + listOf(0, 60, 140)[set.int("subpos").coerceIn(0, 2)])
     }
 
+    /** Under the name: the year or the episode, and how sharp the picture is. */
+    private fun about(c: Clip, res: Int) { val q = if (res >= 2000) "4K" else if (res > 0) "${res}p" else ""; subheading.text = listOf(c.label, q).filter { it.isNotEmpty() }.joinToString("  ·  "); subheading.visibility = if (subheading.text.isEmpty()) View.GONE else View.VISIBLE }
+    /** For files whose name does not say it, the picture itself is measured; wide films are lower than their class. */
+    private fun measure() { val c = clips.getOrNull(at) ?: return; if (c.res > 0) return; val v = try { player?.currentVideoTrack } catch (e: Exception) { null } ?: return; val h = max(v.height, v.width * 9 / 16); about(c, listOf(2160, 1080, 720, 576, 480, 360, 240).firstOrNull { h >= it * 0.93 } ?: 0) }
+
     /** Takes the player apart without making the screen wait for the network. */
     private fun close() {
+        preview?.close(); preview = null; if (::picture.isInitialized) picture.visibility = View.GONE
         val p = player; val v = vlc; val f = fd; player = null; vlc = null; fd = null
         main.removeCallbacks(tracks)
         if (p == null) { v?.release(); f?.close(); return }
@@ -208,14 +258,15 @@ class PlayerActivity : Activity() {
     private fun event(p: MediaPlayer, e: MediaPlayer.Event) {
         when (e.type) {
             MediaPlayer.Event.Buffering -> spinner.visibility = if (e.buffering < 100f && wantPlay) View.VISIBLE else View.GONE
-            MediaPlayer.Event.Playing -> { showPlaying(); if (!slaves) { slaves = true; clips.getOrNull(at)?.subs?.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) } }; soonTracks(); if (muted) p.volume = 0; if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
+            MediaPlayer.Event.Playing -> { showPlaying(); if (!slaves) { slaves = true; clips.getOrNull(at)?.let { c -> c.subs.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) }; ownSub(c.id)?.let { f -> touchedSubs = true; p.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) } } }; soonTracks(); if (muted || boost > 0) loud(); voices(p); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
+            MediaPlayer.Event.Vout -> if (e.voutCount > 0) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400) }
             MediaPlayer.Event.LengthChanged -> if (e.lengthChanged > 0) length = e.lengthChanged
             MediaPlayer.Event.TimeChanged -> {
                 val t = e.timeChanged
                 // Right after a seek the old position is still reported for a moment.
-                if (target >= 0) { if (abs(t - target) < 12_000 || System.currentTimeMillis() - targetAt > 6000) target = -1 else return }
+                if (target >= 0) { val since = System.currentTimeMillis() - targetAt; if (since > 6000 || (since > 700 && abs(t - target) < 12_000)) target = -1 else return }
                 if (t > 0) { time = t; if (t > 3000) spinner.visibility = View.GONE }
                 if (System.currentTimeMillis() - savedAt > 8000) { save(); if (savedAt != 0L) tries = 0 }
                 if (shown && !dragging) paint()
@@ -224,7 +275,8 @@ class PlayerActivity : Activity() {
             MediaPlayer.Event.EndReached -> {
                 if (length > 0 && time < length - max(20_000L, length / 50)) { again("The media server stopped sending this file."); return }
                 if (length > 0) time = length
-                save()
+                save(); seenToEnd()
+                if (sleepAtEnd) { sleepAtEnd = false; finish(); return }
                 if (nextClip() != null && set.on("autonext")) { at++; begin(0) } else finish()
             }
         }
@@ -238,6 +290,9 @@ class PlayerActivity : Activity() {
     }
     private fun fail(message: String) { spinner.visibility = View.GONE; if (locked) lock(false); troubleText.text = message; trouble.visibility = View.VISIBLE; trouble.getChildAt(1).requestFocus() }
 
+    private fun seenToEnd() { val c = clips.getOrNull(at) ?: return; if (set.on("autodelete") && app.downloads.local(c.id) != null) seenFiles.add(c.id) }
+    /** Watched downloads go once the player has let go of them. */
+    private fun sweep() { if (seenFiles.isEmpty()) return; val l = seenFiles.toList(); seenFiles.clear(); val d = app.downloads; main.post { closer.execute { l.forEach { d.delete(it) } } } }
     private fun save() { val c = clips.getOrNull(at) ?: return; savedAt = System.currentTimeMillis(); app.store.save(c.title, c.id, nextClip()?.id, (time / 1000).toInt(), (length / 1000).toInt()) }
 
     // ---- audio and subtitles: the last choice is remembered for the next film
@@ -247,21 +302,29 @@ class PlayerActivity : Activity() {
     private fun real(l: Array<MediaPlayer.TrackDescription>?) = l?.filter { it.id >= 0 } ?: emptyList()
     private fun applyTracks() {
         val p = player ?: return
-        if (!touchedAudio) { val w = set["audio"]; if (w.isNotEmpty()) real(p.audioTracks).firstOrNull { it.name.contains(w, true) }?.let { if (p.audioTrack != it.id) p.setAudioTrack(it.id) } }
-        if (!touchedSubs) { val w = if (set.on("suboff")) "" else set["subs"]; val t = if (w.isEmpty()) null else real(p.spuTracks).firstOrNull { language(it.name) == w }; val id = t?.id ?: -1; if (p.spuTrack != id) p.setSpuTrack(id) }
+        val title = clips.getOrNull(at)?.title ?: return
+        if (!touchedAudio) { val w = app.store.track(title, "a") ?: set["audio"]; if (w.isNotEmpty()) real(p.audioTracks).let { l -> l.firstOrNull { language(it.name) == w } ?: l.firstOrNull { it.name.contains(w, true) } }?.let { if (p.audioTrack != it.id) p.setAudioTrack(it.id) } }
+        if (!touchedSubs) { val w = app.store.track(title, "s") ?: if (set.on("suboff")) "" else set["subs"]; val t = if (w.isEmpty()) null else real(p.spuTracks).firstOrNull { language(it.name) == w }; val id = t?.id ?: -1; if (p.spuTrack != id) p.setSpuTrack(id) }
         if (panel.isNotEmpty()) drawMenu()
     }
 
+    private fun remember(kind: String, name: String) { clips.getOrNull(at)?.let { app.store.track(it.title, kind, name) } }
+
     // ---- actions
     private fun toggle() { val p = player ?: return; if (p.isPlaying) { wantPlay = false; p.pause() } else { wantPlay = true; p.play() }; wake() }
-    private fun jump(by: Long) = seek((if (target >= 0) target else time) + by)
-    private fun seek(to: Long) {
+    private fun jump(by: Long, quiet: Boolean = false) = seek((if (target >= 0) target else time) + by, quiet, true)
+    /** @param exact lands on the very second; without it on the nearest whole picture, which is quicker
+     *  @param quiet from a gesture: the film moves, the controls stay away unless they are there already */
+    private fun seek(to: Long, quiet: Boolean = false, exact: Boolean = false) {
         val p = player ?: return; val t = max(0L, if (length > 0) min(to, length - 2000) else to)
-        target = t; targetAt = System.currentTimeMillis(); time = t; p.setTime(t, true); paint(); wake()
+        target = t; targetAt = System.currentTimeMillis(); time = t; p.setTime(t, !exact); paint(); if (!quiet || shown) wake()
     }
     private fun lock(on: Boolean) { locked = on; panel = ""; menuBox.visibility = View.GONE; if (on) hint("Controls locked"); wake() }
+    private fun loud() { player?.volume = if (muted) 0 else 100 + boost }
     /** Only this film goes silent; the volume of the phone stays as it is. */
-    private fun mute(on: Boolean) { muted = on; player?.volume = if (on) 0 else 100; muteButton.setImageResource(if (on) R.drawable.muted else R.drawable.speaker); muteButton.contentDescription = if (on) "Sound on" else "Mute"; hint(if (on) "Muted" else "Sound on") }
+    private fun mute(on: Boolean) { muted = on; loud(); muteButton.setImageResource(if (on) R.drawable.muted else R.drawable.speaker); muteButton.contentDescription = if (on) "Sound on" else "Mute"; hint(if (on) "Muted" else "Sound on") }
+    /** The engine works the size out from the picture, so it has to be told again once there is one. */
+    private fun refit() { if (!behind) try { player?.videoScale = FITS[fit].first } catch (e: Exception) { } }
     private fun resize(to: Int) { fit = to; player?.videoScale = FITS[to].first; set["fit"] = to.toString(); hint(FITS[to].second) }
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < 26) return
@@ -273,7 +336,7 @@ class PlayerActivity : Activity() {
     private fun box(color: Int, radius: Int = 8) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
     private fun touch(): RippleDrawable { val f = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(0x55FFFFFF)); addState(intArrayOf(), box(0)) }; return RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), f, box(Color.WHITE)) }
     private fun icon(id: Int, name: String, size: Int = 48, act: () -> Unit) = ImageButton(this).apply {
-        setImageResource(id); contentDescription = name; background = touch(); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; val p = dp(if (size > 48) 14 else 11); setPadding(p, p, p, p)
+        setImageResource(id); contentDescription = name; background = touch(); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; val p = dp(if (size > 60) 10 else 11); setPadding(p, p, p, p)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)); setOnClickListener { act(); wake() }
     }
     private fun text(s: String, sp: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply { text = s; textSize = sp; setTextColor(color); if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
@@ -287,45 +350,49 @@ class PlayerActivity : Activity() {
         screen = VLCVideoLayout(this); root.addView(screen, at(-1, -1, Gravity.CENTER))
         val catcher = View(this).apply { isFocusable = false }; root.addView(catcher, at(-1, -1, Gravity.CENTER))
 
-        controls = FrameLayout(this).apply { setBackgroundColor(0x73000000) }
+        controls = FrameLayout(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB8000000.toInt(), 0x30000000, 0xCC000000.toInt())) }
         val top = row().apply { setPadding(dp(12), dp(10), dp(20), 0) }
         top.addView(icon(R.drawable.back, "Back") { finish() })
         val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
         heading = text("", 18f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }; subheading = text("", 13f, DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-        names.addView(heading); names.addView(subheading); top.addView(names, LinearLayout.LayoutParams(0, -2, 1f)); controls.addView(top, at(-1, -2, Gravity.TOP))
-
-        val mid = row()
-        val step = set.int("skip")
-        backButton = button("−$step") { jump(-skip) }.apply { contentDescription = "Back $step seconds"; textSize = 20f }; if (set.on("bskip")) mid.addView(backButton)
-        playButton = icon(R.drawable.pause, "Play or pause", 72) { toggle() }
-        mid.addView(playButton, LinearLayout.LayoutParams(dp(72), dp(72)).apply { leftMargin = dp(36); rightMargin = dp(36) })
-        forwardButton = button("+$step") { jump(skip) }.apply { contentDescription = "Forward $step seconds"; textSize = 20f }; if (set.on("bskip")) mid.addView(forwardButton); controls.addView(mid, at(-2, -2, Gravity.CENTER))
+        names.addView(heading); names.addView(subheading); top.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
+        // Along the top: what the film sounds and reads like.
+        if (set.on("baudio")) top.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
+        if (set.on("bsubs")) top.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
+        if (set.on("bsleep")) top.addView(icon(R.drawable.moon, "Sleep timer") { open("sleep") })
+        listButton = icon(R.drawable.episodes, "Episodes") { open("eps") }; top.addView(listButton)
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) top.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
+        if (set.on("bmore")) top.addView(icon(R.drawable.dots, "Speed, night mode and audio sync") { open("more") })
+        controls.addView(top, at(-1, -2, Gravity.TOP))
 
         val low = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), dp(10)) }
         val line = row(); now = text("0:00", 13f); total = text("0:00", 13f, DIM)
-        bar = SeekBar(this).apply { max = 1000; progressTintList = ColorStateList.valueOf(RED); thumbTintList = ColorStateList.valueOf(RED); progressBackgroundTintList = ColorStateList.valueOf(0x88FFFFFF.toInt()); contentDescription = "Position"; setPadding(dp(14), dp(10), dp(14), dp(10)); keyProgressIncrement = 5 }
+        bar = SeekBar(this).apply { max = 1000; progressTintList = ColorStateList.valueOf(LINE); thumbTintList = ColorStateList.valueOf(LINE); progressBackgroundTintList = ColorStateList.valueOf(0x88FFFFFF.toInt()); contentDescription = "Position"; setPadding(dp(14), dp(10), dp(14), dp(10)); keyProgressIncrement = 5 }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (!user || length <= 0) return; val t = length * v / 1000; if (dragging) { now.text = clock(t); wake() } else seek(t) }
+            override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (!user || length <= 0) return; val t = length * v / 1000; if (dragging) { now.text = clock(t); peek(b, t); wake() } else seek(t) }
             override fun onStartTrackingTouch(b: SeekBar) { dragging = true; wake() }
-            override fun onStopTrackingTouch(b: SeekBar) { dragging = false; if (length > 0) seek(length * b.progress / 1000) }
+            override fun onStopTrackingTouch(b: SeekBar) { dragging = false; picture.visibility = View.GONE; if (length > 0) seek(length * b.progress / 1000) }
         })
         line.addView(now); line.addView(bar, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(total); low.addView(line)
-        val tools = row()
-        if (!app.isTv && set.on("block")) tools.addView(icon(R.drawable.lock, "Lock the controls") { lock(true) })
-        muteButton = icon(R.drawable.speaker, "Mute") { mute(!muted) }; if (set.on("bmute")) tools.addView(muteButton)
-        tools.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        if (set.on("baudio")) tools.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
-        if (set.on("bsubs")) tools.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
-        if (set.on("bfit")) tools.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
-        if (set.on("bmore")) tools.addView(icon(R.drawable.gear, "Speed and audio sync") { open("more") })
-        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) tools.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
-        nextButton = icon(R.drawable.next, "Next episode") { if (nextClip() != null) { save(); at++; begin(app.store.position(clips[at].id) * 1000L) } }; tools.addView(nextButton)
-        low.addView(tools); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
+        // Along the bottom: lock and mute, the film itself in the middle, the screen size.
+        val tools = FrameLayout(this); val left = row(); val mid = row(); val right = row()
+        if (!app.isTv && set.on("block")) left.addView(icon(R.drawable.lock_open, "Lock the controls") { lock(true) })
+        muteButton = icon(R.drawable.speaker, "Mute") { mute(!muted) }; if (set.on("bmute")) left.addView(muteButton)
+        val step = set.int("skip")
+        prevButton = icon(R.drawable.prev, "Previous episode", 52) { go(-1) }; mid.addView(prevButton)
+        backButton = button("−$step") { jump(-skip) }.apply { contentDescription = "Back $step seconds"; textSize = 17f }; if (set.on("bskip")) mid.addView(backButton)
+        playButton = icon(R.drawable.pause, "Play or pause", 64) { toggle() }; mid.addView(playButton, LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(14); rightMargin = dp(14) })
+        forwardButton = button("+$step") { jump(skip) }.apply { contentDescription = "Forward $step seconds"; textSize = 17f }; if (set.on("bskip")) mid.addView(forwardButton)
+        nextButton = icon(R.drawable.next, "Next episode", 52) { go(1) }; mid.addView(nextButton)
+        if (set.on("bfit")) right.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
+        tools.addView(left, at(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL)); tools.addView(mid, at(-2, -2, Gravity.CENTER)); tools.addView(right, at(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        low.addView(tools, LinearLayout.LayoutParams(-1, -2)); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
-        spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(RED); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
+        picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = box(PANEL, 6); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124) })
+        spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(LINE); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
         hint = text("", 17f, bold = true).apply { background = box(PANEL); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(56) })
-        unlock = button("Unlock") { lock(false) }.apply { background = box(PANEL); visibility = View.GONE; setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0); compoundDrawablePadding = dp(10); compoundDrawableTintList = ColorStateList.valueOf(RED) }
-        root.addView(unlock, at(-2, -2, Gravity.BOTTOM or Gravity.START).apply { leftMargin = dp(20); bottomMargin = dp(10) })
+        unlock = button("Unlock") { lock(false) }.apply { background = box(PANEL); visibility = View.GONE; setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0); compoundDrawablePadding = dp(10); compoundDrawableTintList = ColorStateList.valueOf(LINE) }
+        root.addView(unlock, at(-2, -2, Gravity.BOTTOM or Gravity.START).apply { leftMargin = dp(20); bottomMargin = dp(16) })
 
         menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(12)) }
         menuBox = ScrollView(this).apply { background = box(PANEL, 0); addView(menu); visibility = View.GONE; isClickable = true }; root.addView(menuBox, at(dp(320), -1, Gravity.END))
@@ -341,7 +408,7 @@ class PlayerActivity : Activity() {
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (locked) return true
                 val x = e.x / root.width; val tap = set.on("gtap")
-                if (tap && x < 0.35f) { jump(-skip); hint("−${skip / 1000} seconds") } else if (tap && x > 0.65f) { jump(skip); hint("+${skip / 1000} seconds") } else toggle()
+                if (tap && x < 0.35f) { jump(-skip, true); hint("−${skip / 1000} seconds") } else if (tap && x > 0.65f) { jump(skip, true); hint("+${skip / 1000} seconds") } else toggle()
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
@@ -355,16 +422,17 @@ class PlayerActivity : Activity() {
                     if (abs(b.x - a.x) > abs(b.y - a.y)) kind = if (set.on("gseek") && length > 0) 3 else 4
                     else kind = if (a.x < root.width / 2f) (if (set.on("gbright")) 1 else 4) else if (set.on("gvolume")) 2 else 4
                     if (kind > 2) from = time.toFloat()
-                    else from = if (kind == 1) window.attributes.screenBrightness.let { if (it < 0) 0.5f else it } else sound.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    else from = if (kind == 1) window.attributes.screenBrightness.let { if (it < 0) 0.5f else it } else sound.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + boost / 100f
                 }
                 if (kind == 4) return true
                 if (kind == 3) {   // the whole width is two minutes; the film moves when the finger lifts
                     val by = ((b.x - a.x) / root.width * 120_000).toLong(); swipe = (from.toLong() + by).coerceIn(0L, max(0L, length - 2000))
                     hint("${clock(swipe)}   ${if (by < 0) "−" else "+"}${clock(abs(by))}"); return true
                 }
-                val v = (from + moved * 1.3f).coerceIn(0f, 1f)
+                val v = (from + moved * 1.3f).coerceIn(0f, if (kind == 2 && set.on("boost")) 2f else 1f)
                 if (kind == 1) { window.attributes = window.attributes.apply { screenBrightness = max(0.01f, v) }; hint("Brightness ${(v * 100).toInt()}%") }
-                else if (kind == 2) { if (muted && moved > 0) mute(false); try { sound.setStreamVolume(AudioManager.STREAM_MUSIC, (v * sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + 0.5f).toInt(), 0) } catch (e: SecurityException) { }; hint("Volume ${(v * 100).toInt()}%") }
+                else if (kind == 2) { if (muted && moved > 0) mute(false); try { sound.setStreamVolume(AudioManager.STREAM_MUSIC, (min(1f, v) * sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + 0.5f).toInt(), 0) } catch (e: SecurityException) { }
+                    val b = max(0, (v * 100).toInt() - 100); if (b != boost) { boost = b; loud() }; hint("Volume ${(v * 100).toInt()}%" + if (b > 0) ", louder than normal" else "") }
                 return true
             }
         })
@@ -373,15 +441,31 @@ class PlayerActivity : Activity() {
             if (e.pointerCount > 1) swipe = -1
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (held) { held = false; player?.rate = speed; hint.visibility = View.GONE }
-                if (swipe >= 0 && e.actionMasked == MotionEvent.ACTION_UP) seek(swipe)
+                if (swipe >= 0 && e.actionMasked == MotionEvent.ACTION_UP) seek(swipe, true)
                 swipe = -1
+                val light = window.attributes.screenBrightness; if (light >= 0) "%.2f".format(java.util.Locale.US, light).let { if (it != set["bright"]) set["bright"] = it }
             }
             true
         }
         catcher.setOnTouchListener(listen); controls.setOnTouchListener(listen)
     }
 
-    private fun showPlaying() { val on = player?.isPlaying == true; playButton.setImageResource(if (on) R.drawable.pause else R.drawable.play); if (!on) spinner.visibility = View.GONE }
+    /** The picture above the finger on the seek bar. */
+    private fun peek(b: SeekBar, t: Long) {
+        val c = clips.getOrNull(at) ?: return; if (!set.on("preview")) return
+        val x = IntArray(2); b.getLocationInWindow(x); val w = dp(176); val pos = x[0] + b.paddingLeft + (b.width - b.paddingLeft - b.paddingRight) * b.progress / 1000
+        picture.translationX = (pos - w / 2).coerceIn(dp(12), max(dp(12), root.width - w - dp(12))).toFloat()
+        val p = preview ?: Preview(applicationContext, c.uri) { f -> if (dragging && f != null) { picture.setImageBitmap(f); picture.visibility = View.VISIBLE } else picture.visibility = View.GONE }.also { preview = it }
+        p.at(t)
+    }
+
+    // ---- sleep timer
+    private val doze = Runnable { sleepAt = 0; save(); wantPlay = false; if (behind) remote("stop") else { player?.let { if (it.isPlaying) it.pause() }; hint("Sleep timer: good night") } }
+    private fun sleepIn(minutes: Int) { main.removeCallbacks(doze); sleepAtEnd = false; sleepAt = 0; if (minutes > 0) { sleepAt = System.currentTimeMillis() + minutes * 60_000L; main.postDelayed(doze, minutes * 60_000L) } }
+
+    private fun showPlaying() { val on = player?.isPlaying == true; playButton.setImageResource(if (on) R.drawable.pause else R.drawable.play); if (!on) spinner.visibility = View.GONE
+        // The screen may go dark on its own once nothing is playing.
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     private fun paint() { val t = if (target >= 0) target else time; now.text = clock(t); total.text = if (set.on("timeleft")) "−" + clock(length - t) else clock(length); if (!dragging && length > 0) bar.progress = (t * 1000 / length).toInt() }
     private val clearHint = Runnable { hint.visibility = View.GONE }
     private fun hint(s: String) { hint.text = s; hint.visibility = View.VISIBLE; main.removeCallbacks(clearHint); main.postDelayed(clearHint, 900) }
@@ -400,19 +484,33 @@ class PlayerActivity : Activity() {
     private fun drawMenu() {
         val p = player; val focus = menu.focusedChild?.let { menu.indexOfChild(it) } ?: -1; menu.removeAllViews()
         fun head(s: String) = menu.addView(text(s, 14f, DIM).apply { setPadding(dp(16), dp(14), dp(12), dp(4)) })
-        fun pick(s: String, on: Boolean, act: () -> Unit) = menu.addView(button((if (on) "✓  " else "     ") + s) { act(); drawMenu() }.apply { gravity = Gravity.START; if (on) setTextColor(RED); isSelected = on }, LinearLayout.LayoutParams(-1, -2))
+        fun pick(s: String, on: Boolean, act: () -> Unit) = menu.addView(button((if (on) "✓  " else "     ") + s) { act(); if (panel.isNotEmpty()) drawMenu() }.apply { gravity = Gravity.START; if (on) setTextColor(LINE); isSelected = on }, LinearLayout.LayoutParams(-1, -2))
         fun named(l: List<MediaPlayer.TrackDescription>): List<Pair<MediaPlayer.TrackDescription, String>> { val n = l.map { language(it.name) }; return l.mapIndexed { i, t -> Pair(t, if (n.count { it == n[i] } > 1) "${n[i]} ${n.take(i + 1).count { it == n[i] }}" else n[i]) } }
         when (panel) {
-            "audio" -> { head("Audio"); val l = named(real(p?.audioTracks)); if (l.isEmpty()) head("This file has no sound"); for ((t, s) in l) pick(s, p?.audioTrack == t.id) { touchedAudio = true; p?.setAudioTrack(t.id); set["audio"] = language(t.name) } }
+            "audio" -> { head("Audio"); val l = named(real(p?.audioTracks)); if (l.isEmpty()) head("This file has no sound"); for ((t, s) in l) pick(s, p?.audioTrack == t.id) { touchedAudio = true; p?.setAudioTrack(t.id); remember("a", language(t.name)) } }
             "subs" -> {
-                head("Subtitles"); val cur = p?.spuTrack ?: -1; pick("Off", cur < 0) { touchedSubs = true; p?.setSpuTrack(-1); set["subs"] = "" }
-                for ((t, s) in named(real(p?.spuTracks))) pick(s, cur == t.id) { touchedSubs = true; p?.setSpuTrack(t.id); set["subs"] = language(t.name) }
+                head("Subtitles"); val cur = p?.spuTrack ?: -1; pick("Off", cur < 0) { touchedSubs = true; p?.setSpuTrack(-1); set["subs"] = ""; remember("s", "") }
+                for ((t, s) in named(real(p?.spuTracks))) pick(s, cur == t.id) { touchedSubs = true; p?.setSpuTrack(t.id); set["subs"] = language(t.name); remember("s", language(t.name)) }
+                val own = clips.getOrNull(at)?.let { ownSub(it.id) }
+                pick(if (own == null) "Add a subtitle file…" else "Choose another subtitle file…", false) { askSub() }; if (own != null) pick("Remove my subtitle file", false) { own.delete(); reload() }
                 head("Text size"); val z = set["subsize"]
-                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; save(); begin(time) } }
+                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; reload() } }
                 head("Timing: " + if (delay == 0L) "as in the file" else "%.1f s %s".format(abs(delay) / 1e6, if (delay > 0) "later" else "earlier"))
                 pick("Show 0.5 s earlier", false) { delay -= 500_000; p?.setSpuDelay(delay) }; pick("Show 0.5 s later", false) { delay += 500_000; p?.setSpuDelay(delay) }
             }
+            "eps" -> {
+                var group = ""; clips.forEachIndexed { i, c ->
+                    if (c.group != group) { group = c.group; if (group.isNotEmpty()) head(group) }
+                    pick(c.label.ifEmpty { c.name }, i == at) { if (i != at) { closeMenu(); go(i - at) } }
+                }
+            }
+            "sleep" -> {
+                val left = ((sleepAt - System.currentTimeMillis()) / 60_000 + 1).toInt(); head("Sleep timer" + if (sleepAt > 0) ": $left min left" else "")
+                pick("Off", sleepAt == 0L && !sleepAtEnd) { sleepIn(0) }; for (m in listOf(15, 30, 60)) pick("In $m minutes", false) { sleepIn(m); hint("Stops in $m minutes") }
+                pick(if (nextClip() != null) "At the end of this episode" else "At the end of this video", sleepAtEnd) { sleepIn(0); sleepAtEnd = true; hint("Stops at the end") }
+            }
             "more" -> {
+                head("Sound"); pick("Night mode: voices up, music and effects down", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }
                 head("Speed"); for (x in listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)) pick(if (x == 1f) "Normal" else x.toString().removeSuffix(".0") + "×", speed == x) { speed = x; p?.rate = x }
@@ -434,8 +532,8 @@ class PlayerActivity : Activity() {
         }
         if (trouble.visibility == View.VISIBLE || panel.isNotEmpty()) return super.dispatchKeyEvent(e)
         if (!shown && !locked) when (k) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> { jump(-skip); hint("−${skip / 1000} seconds"); return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { jump(skip); hint("+${skip / 1000} seconds"); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { jump(-skip, true); hint("−${skip / 1000} seconds"); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { jump(skip, true); hint("+${skip / 1000} seconds"); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { wake(); playButton.requestFocus(); return true }
         }
         wake()
@@ -506,6 +604,7 @@ class PlayerActivity : Activity() {
     override fun onDestroy() {
         alive = false; main.removeCallbacksAndMessages(null); if (Remote.player === this) Remote.player = null
         if (behind) { behind = false; SoundService.hide(this) }
-        away(); super.onDestroy()
+        if (seenFiles.isEmpty() && length > 60_000 && time > length * 0.97) seenToEnd()
+        away(); val l = seenFiles.toList(); val d = app.downloads; if (l.isNotEmpty()) closer.execute { l.forEach { d.delete(it) } }; super.onDestroy()
     }
 }

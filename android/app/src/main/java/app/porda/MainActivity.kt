@@ -57,11 +57,11 @@ class MainActivity : Activity() {
     }
 
     private fun begin(saved: Bundle?) {
-        openPages(if (intent?.getStringExtra("page") == "downloads") "/downloads" else "/")
+        openPages(wanted(intent) ?: "/"); app.downloads.wake()
         app.refresh()
         app.updates.found = { runOnUiThread { web?.postDelayed({ web?.evaluateJavascript("dispatchEvent(new Event('updateready'))", null) }, 4000) } }; app.updates.auto()
         if (saved == null && intent?.getStringExtra("page") == null && (Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()))
-            intro = Intro(this, ground()) { intro?.let { frame.removeView(it) }; intro = null; web?.requestFocus(); app.health.mark("intro done") }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            intro = Intro(this, ground(), app.settings.on("introsound")) { intro?.let { frame.removeView(it) }; intro = null; web?.requestFocus(); app.health.mark("intro done") }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
     }
 
     /** Before anything that could break again is started: what went wrong last time, ready to send. */
@@ -86,7 +86,9 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION") if (Build.VERSION.SDK_INT < 35) { window.statusBarColor = c; window.navigationBarColor = c }
     }
 
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); if (i.getStringExtra("page") == "downloads") web?.loadUrl("$HOME/downloads") }
+    /** The page a notification leads to. */
+    private fun wanted(i: Intent?): String? = i?.getStringExtra("page")?.let { if (it == "downloads") "/downloads" else it }?.takeIf { it.matches(Regex("/downloads|/t/[A-Za-z0-9_-]{11}")) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); wanted(i)?.let { web?.loadUrl(HOME + it) } }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun openPages(path: String) {
@@ -122,7 +124,7 @@ class MainActivity : Activity() {
         val p = u.pathSegments; val q = { k: String -> u.getQueryParameter(k) ?: "" }
         return when (p.firstOrNull()) {
             "api" -> later("application/json") { ByteArrayInputStream(api(p.getOrElse(1) { "" }, q).toByteArray()) }
-            "avatar" -> later("image/jpeg") { avatar.inputStream() }
+            "avatar" -> later("image/jpeg") { app.profiles.photo(app.profiles.all().firstOrNull { it.id == q("who") }?.id ?: app.profiles.current.id).inputStream() }
             "pick" -> later("image/jpeg") { picked.inputStream() }
             "img", "frame" -> later("image/jpeg") {
                 app.ready.await(60, TimeUnit.SECONDS)
@@ -147,6 +149,7 @@ class MainActivity : Activity() {
         override fun close() { try { s?.close() } catch (e: Throwable) { } }
     })
 
+    private fun filter(q: (String) -> String) = Library.Filter(q("y"), q("r").toIntOrNull() ?: 0, q("d") == "1", q("nc") == "1", q("h") == "1")
     private fun api(name: String, q: (String) -> String): String {
         app.ready.await(60, TimeUnit.SECONDS)
         val l = app.library
@@ -154,8 +157,10 @@ class MainActivity : Activity() {
             when (name) {
                 "status" -> { app.refresh(); l.status() }
                 "home" -> l.home()
-                "list" -> l.list(q("cat"), q("sub"), q("sort"), q("page").toIntOrNull() ?: 0)
-                "search" -> l.search(q("q"), q("cat"), (q("limit").toIntOrNull() ?: 60).coerceIn(1, 300))
+                "list" -> l.list(q("cat"), q("sub"), q("sort"), q("page").toIntOrNull() ?: 0, filter(q))
+                "random" -> l.random(q("cat"), filter(q), app.store.recent()) { app.about.similar(it) }
+                "about" -> l.shown.byId[q("id")]?.let { app.about.of(it) } ?: "{}"
+                "search" -> l.search(q("q"), q("cat"), (q("limit").toIntOrNull() ?: 60).coerceIn(1, 300), filter(q))
                 "cards" -> l.cards(q("ids").split(','))
                 "item" -> { PlayerActivity.warm(); l.item(q("id")) ?: throw IOException("This title is no longer on the server.") }
                 else -> "{}"
@@ -166,7 +171,7 @@ class MainActivity : Activity() {
         }
     }
 
-    private val avatar get() = File(filesDir, "avatar.jpg")
+    private val avatar get() = app.profiles.photo()
     private fun tell() { web?.evaluateJavascript("dispatchEvent(new Event('settingschange'))", null) }
     private fun pick(i: Intent, code: Int) { try { @Suppress("DEPRECATION") startActivityForResult(i, code) } catch (e: Exception) { android.widget.Toast.makeText(this, "This device has no app for that.", android.widget.Toast.LENGTH_LONG).show() } }
 
@@ -174,9 +179,13 @@ class MainActivity : Activity() {
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         @Suppress("DEPRECATION") super.onActivityResult(code, result, data)
         val u = data?.data
+        if (code == Gate.ASK) { app.gate.result(result == RESULT_OK); return }
         if (code == 12) { tell(); return }
+        if (code == 13) { val t = data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull(); if (result == RESULT_OK && !t.isNullOrBlank()) web?.evaluateJavascript("dispatchEvent(new CustomEvent('voice',{detail:${org.json.JSONObject.quote(t)}}))", null); return }
         if (result != RESULT_OK || u == null) return
         if (code == 10) { if (!app.downloads.places.useFolder(u)) android.widget.Toast.makeText(this, "Android does not allow this folder. Pick or make another one.", android.widget.Toast.LENGTH_LONG).show(); tell() }
+        if (code == 14) kotlin.concurrent.thread { val ok = try { contentResolver.openOutputStream(u, "wt")!!.use { it.write(Backup(app).write().toByteArray()) }; true } catch (e: Exception) { false }; runOnUiThread { toast(if (ok) "Backup saved" else "The backup could not be saved") } }
+        if (code == 15) kotlin.concurrent.thread { val n = try { contentResolver.openInputStream(u)!!.use { val b = it.readBytes(); if (b.size > 40_000_000) 0 else Backup(app).read(String(b)) } } catch (e: Throwable) { 0 }; runOnUiThread { if (n > 0) { toast("Restored"); paint(); web?.loadUrl("$HOME/") } else toast("This is not a backup of this app") } }
         if (code == 11) kotlin.concurrent.thread {
             val ok = try { prepare(u); true } catch (e: Throwable) { false }
             runOnUiThread { if (ok) web?.evaluateJavascript("dispatchEvent(new Event('photopicked'))", null) else android.widget.Toast.makeText(this, "This picture could not be opened.", android.widget.Toast.LENGTH_LONG).show() }
@@ -203,33 +212,61 @@ class MainActivity : Activity() {
         app.settings["avatar"] = "photo" + System.currentTimeMillis()
     }
 
+    private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
     private fun screenOff() = (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
 
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
-            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
+            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("tmdbready", getString(R.string.tmdb).isNotEmpty()).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
         @JavascriptInterface fun crop(x: Double, y: Double, part: Double) { kotlin.concurrent.thread { try { cut(x, y, part) } catch (e: Throwable) { }; runOnUiThread { tell() } } }
         @JavascriptInterface fun update(): String = app.updates.json()
-        @JavascriptInterface fun set(key: String, value: String) { app.settings[key] = value; if (key == "theme") runOnUiThread { paint() } }
-        @JavascriptInterface fun act(what: String) { when (what) {
+        @JavascriptInterface fun set(key: String, value: String) {
+            if (app.profiles.current.kids && key !in setOf("theme", "avatar", "name")) return
+            if (key == "lock" && value == "1" && !app.gate.possible) { runOnUiThread { toast("Set a screen lock on this phone first") }; return }
+            if (key == "lock" && value == "0" && app.settings.on("lock")) { runOnUiThread { app.gate.ask(this@MainActivity) { app.settings["lock"] = "0"; tell() } }; return }
+            app.settings[key] = value
+            when (key) { "theme" -> runOnUiThread { paint() }; "hidewatched" -> app.library.played(); "kidsanime" -> app.library.only = app.profiles.sections(); "alerts", "autoget" -> { Episodes.plan(app); if (value == "1") askNotifications() }; "night" -> app.downloads.wake() }
+        }
+        /** Watchlist, watched marks and searches of this person. */
+        @JavascriptInterface fun put(key: String, value: String) { val old = app.store.list("list").size; app.store.put(key, value); app.library.played(); if (key == "list" && app.store.list("list").size > old && app.settings.on("alerts")) askNotifications() }
+        @JavascriptInterface fun profiles(): String = app.profiles.json()
+        /** @return what went wrong, or empty */
+        @JavascriptInterface fun person(what: String, a: String, b: String): String = when (what) {
+            "add" -> app.profiles.add(a == "1").let { if (it.isEmpty()) "Set a PIN first, or remove a profile: eight is the most." else { app.settings.forPerson(it, "name", b); "" } }
+            "remove" -> if (app.profiles.remove(a)) "" else "This profile is in use."
+            "switch" -> if (app.profiles.switch(a, b)) { runOnUiThread { paint(); web?.loadUrl("$HOME/") }; "" } else "That is not the PIN."
+            "pin" -> app.profiles.setPin(a, b)
+            else -> ""
+        }
+        /** The key goes one way: the pages can set it, never read it. */
+        @JavascriptInterface fun tmdb(key: String): String { if (app.profiles.current.kids) return ""; val k = key.trim(); if (k.isNotEmpty() && !k.matches(Regex("[A-Za-z0-9._-]{20,600}"))) return "This does not look like a TMDB key."; app.settings["tmdb"] = k; File(cacheDir, "about2").listFiles()?.forEach { it.delete() }; return if (k.isEmpty()) "" else app.about.test() }
+        /** @return "+" and how many were added, or what went wrong */
+        @JavascriptInterface fun season(title: String, files: String): String { askNotifications(); return app.downloads.addAll(title, files.split(',')) }
+        @JavascriptInterface fun act(what: String) { if (app.profiles.current.kids && what !in setOf("photo", "voice", "forgotpin")) return; when (what) {
+            "voice" -> runOnUiThread { pick(Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH).putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say the name of a film or series"), 13) }
+            "backup" -> runOnUiThread { pick(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/json").putExtra(Intent.EXTRA_TITLE, "zinema-backup.json"), 14) }
+            "restore" -> runOnUiThread { pick(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 15) }
+            "forgotpin" -> runOnUiThread { if (!app.gate.possible) toast("This phone has no screen lock to prove it is you") else app.gate.ask(this@MainActivity) { app.profiles.forgetPin(); toast("The PIN is removed"); tell() } }
             "resetplayer" -> app.settings.resetPlayer()
             "sync" -> app.refresh(true)
             "safe" -> { app.health.drawNormally(); runOnUiThread { recreate() } }
             "update" -> app.updates.next()
             "clearpictures" -> File(cacheDir, "pictures").listFiles()?.forEach { it.delete() }
-            "clearhistory" -> app.store.clear()
+            "clearhistory" -> { app.store.clear(); app.library.played() }
             "photo" -> runOnUiThread { pick(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 11) }
             "folder" -> runOnUiThread { pick(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), 10) }
             "screenoff" -> runOnUiThread { @SuppressLint("BatteryLife") val i = if (screenOff()) Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS) else Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:$packageName")); pick(i, 12) }
         } }
         @JavascriptInterface fun state(): String = app.store.state()
         @JavascriptInterface fun forget(id: String) = app.store.forget(id)
+        /** The first page stands: the opening may leave. */
+        @JavascriptInterface fun ready() { runOnUiThread { intro?.let { it.waiting = false } } }
         @JavascriptInterface fun tv(): Boolean = app.isTv
         @JavascriptInterface fun wifiOnly(): Boolean = app.downloads.wifiOnly
         @JavascriptInterface fun setWifiOnly(on: Boolean) { app.downloads.wifiOnly = on }
-        @JavascriptInterface fun downloads(): String = app.downloads.list()
+        @JavascriptInterface fun downloads(): String { val v = app.library.shown; val all = app.library.only == null; return app.downloads.list { all || v.byId.containsKey(it) } }
         @JavascriptInterface fun play(title: String, file: String) = runOnUiThread { app.health.mark("play"); startActivity(PlayerActivity.stream(this@MainActivity, title, file)) }
         /** @return a message when it could not be done */
         @JavascriptInterface fun download(what: String, file: String, title: String?): String {
