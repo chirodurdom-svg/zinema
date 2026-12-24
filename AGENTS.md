@@ -37,4 +37,6 @@ Publish only when the owner asked for it. Do not make releases by hand: phones n
 
 Kotlin files are in `android/app/src/main/java/app/porda/`. Change a naming rule in both `Parse.kt` and `lib/parse.mjs`.
 
-Checks: `node --check public/app.js`, and in `android/`: `gradlew.bat :app:testDebugUnitTest --tests *PartsTest*` (needs the media servers).
+Checks: `node --check public/app.js`, and in `android/`: `gradlew.bat :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest*`, which the publish script also runs. `*PartsTest*`, `*LibraryTest*` and `*MemoryTest*` need the media servers.
+
+Inside Kotlin's `apply { }` a short name such as `end()` or `text` belongs to the object in the block, not to the class around it. That once closed the app at every start.

@@ -256,5 +256,5 @@ class MainActivity : Activity() {
     override fun onDestroy() { app.updates.found = null; web?.let { frame.removeView(it); it.destroy() }; web = null; super.onDestroy() }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { intro?.let { it.end(); return }; val w = web; if (w != null && w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed() }
+    override fun onBackPressed() { intro?.let { it.leave(); return }; val w = web; if (w != null && w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed() }
 }

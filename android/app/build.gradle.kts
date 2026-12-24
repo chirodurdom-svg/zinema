@@ -38,6 +38,7 @@ android {
     // The video engine is stored compressed: a smaller download.
     packaging { jniLibs { useLegacyPackaging = true } }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    testOptions { unitTests { isIncludeAndroidResources = true } }
     lint { checkReleaseBuilds = true; abortOnError = false }
 }
 
@@ -51,4 +52,5 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     implementation("org.videolan.android:libvlc-all:3.7.8")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")   // runs Android's own code on the PC
 }

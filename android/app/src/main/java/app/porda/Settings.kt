@@ -10,7 +10,7 @@ class Settings(context: Context) {
         /** What the player starts with; "Reset player settings" goes back to this. */
         val PLAYER = mapOf(
             "autonext" to "1", "pip" to "1", "background" to "0", "fit" to "0", "speed" to "1", "skip" to "10", "audio" to "", "audiosync" to "0", "timeleft" to "0", "rotlock" to "0",
-            "gbright" to "1", "gvolume" to "1", "gseek" to "1", "gtap" to "1", "ghold" to "1", "gzoom" to "1", "holdspeed" to "2",
+            "gbright" to "1", "gvolume" to "1", "gseek" to "1", "gtap" to "1", "ghold" to "1", "holdspeed" to "2",
             "bmute" to "1", "block" to "1", "bskip" to "1", "baudio" to "1", "bsubs" to "1", "bfit" to "1", "bmore" to "1", "bpip" to "1",
             "suboff" to "0", "subs" to "", "subsize" to "100", "subcolor" to "FFFFFF", "subpos" to "0", "subback" to "0", "subedge" to "shadow")
         val OTHER = mapOf("connections" to "0", "place" to "phone", "folder" to "", "foldername" to "", "theme" to "amber", "avatar" to "0", "name" to "", "autoupdate" to "1")

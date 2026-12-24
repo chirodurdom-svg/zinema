@@ -1,9 +1,14 @@
 # Changes
 
+## 2.0
+- **Fixed: the app closed by itself a few seconds after opening.** The end of the opening animation called itself again and again until Android stopped the app. It affected phones where system animations are on. The opening now has a test that runs before a release.
+- **Deleting a download gives its space back for certain.** The file is removed for good, not into a bin, and the app checks that it is gone. If a memory card was out, it tries again at the next start. Files left over from broken downloads are cleaned up as well.
+- Screen size is changed only with its own button. It is no longer in the speed menu, and pinching with two fingers does nothing.
+
 ## 1.9
 - **Mute button** in the player, beside the lock. It silences only the film; the volume of the phone stays as it is. Sliding the volume up brings the sound back.
 - **Choose your buttons:** Settings, Player, *Buttons on the player* shows or hides Lock, Mute, Back and forward, Audio language, Subtitles, Screen size, Speed and Picture-in-Picture.
-- **Slide and tap shortcuts** have their own section, each with a switch: brightness, volume, swipe to seek, double-tap to skip, hold for speed, pinch to zoom. All are on at first.
+- **Slide and tap shortcuts** have their own section, each with a switch: brightness, volume, swipe to seek, double-tap to skip, hold for speed. All are on at first.
 - The audio language button has a note as its icon, so it is not mistaken for the volume.
 
 ## 1.8

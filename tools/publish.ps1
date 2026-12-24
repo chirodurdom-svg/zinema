@@ -112,7 +112,7 @@ try {
     $before = [IO.File]::ReadAllText($versionFile); $v = @{}; foreach ($l in $before -split "`n") { if ($l -match '^\s*(\w+)=(.*)$') { $v[$matches[1]] = $matches[2].Trim() } }
     $live = $null; try { $live = (New-Object Net.WebClient).DownloadString("https://github.com/$repo/releases/latest/download/version.json") | ConvertFrom-Json } catch { }
     $code = [int]$v.code; if ($live) { $code = [Math]::Max($code, [int]$live.code); Write-Host "On GitHub now: $($live.name)" }
-    $code++; $last = if ($live) { $live.name } else { $v.name }; $p = $last.Split('.'); $p[-1] = [string]([int]$p[-1] + 1); $next = $p -join '.'
+    $code++; $last = if ($live) { $live.name } else { $v.name }; $p = $last.Split('.'); if ($p.Count -eq 2 -and $p[1] -eq '9') { $next = "$([int]$p[0] + 1).0" } else { $p[-1] = [string]([int]$p[-1] + 1); $next = $p -join '.' }
     if (-not $Version) { $Version = $next; if (-not $Yes) { $a = Read-Host "New version [Enter = $next]"; if ($a.Trim()) { $Version = $a.Trim() } } }
     if ($Version -notmatch '^\d+(\.\d+){1,3}$') { throw "'$Version' is not a version such as 1.8" }
     if (-not $Notes -and -not $Yes) { $Notes = Read-Host 'What is new? (one line)' }
@@ -120,7 +120,7 @@ try {
     Text $versionFile "code=$code`nname=$Version`n"; $repoBefore = Read-Trim (Join-Path $android 'repo.txt'); Text (Join-Path $android 'repo.txt') "$repo`n"
 
     Say "5 of 6  Building Zinema $Version. The first time on a PC takes several minutes."
-    & cmd /c "cd /d `"$android`" && .\gradlew.bat --console=plain :app:assembleRelease > `"$log`" 2>&1"
+    & cmd /c "cd /d `"$android`" && .\gradlew.bat --console=plain :app:testDebugUnitTest --tests *IntroTest* --tests *DeleteTest* :app:assembleRelease > `"$log`" 2>&1"
     if ($LASTEXITCODE) { Get-Content $log | Select-String '^e: |error:|What went wrong' -Context 0, 3 | Select-Object -First 8 | Out-Host; throw "The app could not be built. The whole report: $log" }
     $out = Join-Path $android 'app\build\outputs\apk\release'; $apk = Join-Path $root 'apk'; New-Item -ItemType Directory -Force $apk | Out-Null
     $big = "Zinema-$Version.apk"; $old = "Zinema-$Version-old-devices.apk"; Get-ChildItem $apk -Filter 'Zinema*.apk' | Remove-Item

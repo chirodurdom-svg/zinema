@@ -87,7 +87,7 @@ class PlayerActivity : Activity() {
     private var locked = false; private var shown = true; private var dragging = false
     private var savedAt = 0L; private var panel = ""; private var alive = true; private var noisy = false
     private var behind = false; private var floated = false      // sound only, screen away; was in the small window
-    private var held = false; private var swipe = -1L; private var pinch = 1f; private var fd: android.os.ParcelFileDescriptor? = null
+    private var held = false; private var swipe = -1L; private var fd: android.os.ParcelFileDescriptor? = null
     private var audioDelay = 0L
     private var muted = false
     private lateinit var muteButton: ImageButton
@@ -317,7 +317,7 @@ class PlayerActivity : Activity() {
         if (set.on("baudio")) tools.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
         if (set.on("bsubs")) tools.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
         if (set.on("bfit")) tools.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
-        if (set.on("bmore")) tools.addView(icon(R.drawable.gear, "Speed and screen size") { open("more") })
+        if (set.on("bmore")) tools.addView(icon(R.drawable.gear, "Speed and audio sync") { open("more") })
         if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) tools.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
         nextButton = icon(R.drawable.next, "Next episode") { if (nextClip() != null) { save(); at++; begin(app.store.position(clips[at].id) * 1000L) } }; tools.addView(nextButton)
         low.addView(tools); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
@@ -368,13 +368,8 @@ class PlayerActivity : Activity() {
                 return true
             }
         })
-        val zoom = android.view.ScaleGestureDetector(this, object : android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScaleBegin(d: android.view.ScaleGestureDetector): Boolean { pinch = 1f; return !locked && set.on("gzoom") }
-            override fun onScale(d: android.view.ScaleGestureDetector): Boolean { pinch *= d.scaleFactor; return true }
-            override fun onScaleEnd(d: android.view.ScaleGestureDetector) { if (pinch > 1.12f && fit != 1) resize(1) else if (pinch < 0.89f && fit != 0) resize(0) }
-        })
         val listen = View.OnTouchListener { _, e ->
-            zoom.onTouchEvent(e); g.onTouchEvent(e)
+            g.onTouchEvent(e)
             if (e.pointerCount > 1) swipe = -1
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) {
                 if (held) { held = false; player?.rate = speed; hint.visibility = View.GONE }
@@ -421,7 +416,6 @@ class PlayerActivity : Activity() {
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }
                 head("Speed"); for (x in listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)) pick(if (x == 1f) "Normal" else x.toString().removeSuffix(".0") + "×", speed == x) { speed = x; p?.rate = x }
-                head("Screen size"); FITS.forEachIndexed { i, f -> pick(f.second, fit == i) { resize(i) } }
             }
         }
         if (focus >= 0) menu.getChildAt(min(focus, menu.childCount - 1))?.requestFocus()

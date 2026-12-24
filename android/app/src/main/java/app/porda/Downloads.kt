@@ -58,6 +58,20 @@ class Downloads(private val context: Context) {
                 all.add(d)
             }
         } catch (e: Exception) { }
+        kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { try { tidy() } catch (e: Throwable) { } }
+    }
+
+    // Files that could not be deleted at once, for example because the card was out: tried again at each start.
+    private var bin: Set<String>
+        get() = prefs.getStringSet("bin", null)?.toSet() ?: emptySet()
+        set(v) { prefs.edit().putStringSet("bin", v).apply() }
+    private fun remove(where: String) { val gone = places.delete(where); synchronized(this) { bin = if (gone) bin - where else bin + where } }
+    /** Leaves nothing behind: unfinished deletions, and files in the app's own folders that no download knows. */
+    fun tidy() {
+        for (w in bin) remove(w)
+        val mine = synchronized(this) { all.map { it.file }.toSet() }; val ids = synchronized(this) { all.map { it.id }.toSet() }
+        for (d in places.own()) d.listFiles()?.forEach { if (it.isFile && it.path !in mine && System.currentTimeMillis() - it.lastModified() > 600_000) it.delete() }
+        notes.listFiles()?.forEach { if (it.name.removeSuffix(".tmp") !in ids) it.delete() }
     }
     /** Is the finished file still there? Looked at again every few seconds only. */
     private fun there(d: Download): Boolean { val n = System.currentTimeMillis(); if (n - d.checked < 15_000) return true; if (places.length(d.file) < 0) return false; d.checked = n; return true }
@@ -92,9 +106,11 @@ class Downloads(private val context: Context) {
         synchronized(this) { all.add(Download(id, title, t.title, name, "http://${t.host}${f.href}", where, f.size, "queued")) }
         save(); start(); return ""
     }
+    /** The download was still writing when it was deleted: now that it has let go, the file goes too. */
+    fun gone(d: Download) = remove(d.file)
     fun pause(id: String) { find(id)?.let { if (it.state != "done") { it.state = "paused"; it.speed = 0; save() } } }
     fun resume(id: String) { find(id)?.let { if (it.state != "done") { it.error = ""; it.state = "queued"; save(); start() } } }
-    fun delete(id: String) { val d = find(id) ?: return; d.state = "deleted"; synchronized(this) { all.remove(d) }; save(); note(d).delete(); places.delete(d.file) }
+    fun delete(id: String) { val d = find(id) ?: return; d.state = "deleted"; synchronized(this) { all.remove(d) }; save(); note(d).delete(); remove(d.file) }
 
     private fun start() { val i = Intent(context, DownloadService::class.java); try { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i) } catch (e: Exception) { } }
 }
@@ -186,7 +202,7 @@ class DownloadService : Service() {
             } finally { out.close() }
         }
         d.got = parts.got
-        if (d.state == "deleted") { note.delete(); places.delete(d.file); return }
+        if (d.state == "deleted") { note.delete(); list.gone(d); return }
         if (d.state != "running" || stopped) return
         if (!parts.finished) throw IOException("broke off")
         d.checked = 0; d.state = "done"; note.delete()

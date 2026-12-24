@@ -37,12 +37,11 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 | Slide sideways | Seek |
 | Double-tap left or right | Back or forward 10 seconds |
 | Press and hold | Double speed |
-| Pinch | Fit screen or Best fit |
 
 Every shortcut and every button can be switched off in **Settings, Player**.
 
 **Downloads**
-- Four connections at once, with pause, resume and Undo after deleting
+- Four connections at once, with pause and resume; deleting has Undo, then removes the file for good
 - Kept on the phone, on a memory card or in a folder of your own
 - Wi-Fi only, unless you allow mobile data
 

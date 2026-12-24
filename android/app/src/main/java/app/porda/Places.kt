@@ -57,6 +57,16 @@ class Places(private val context: Context, private val settings: Settings) {
         if (where.startsWith("content:")) try { context.contentResolver.openFileDescriptor(Uri.parse(where), "r")?.use { it.statSize } ?: -1 } catch (e: Exception) { -1 }
         else File(where).let { if (it.exists()) it.length() else -1 }
     fun freeAt(where: String): Long = try { if (where.startsWith("content:")) context.contentResolver.openFileDescriptor(Uri.parse(where), "r")!!.use { Os.fstatvfs(it.fileDescriptor).let { s -> s.f_bavail * s.f_frsize } } else File(where).parentFile!!.usableSpace } catch (e: Exception) { -1 }
-    fun delete(where: String) { if (where.startsWith("content:")) try { DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(where)) } catch (e: Exception) { } else File(where).delete() }
+    /** Removes the file itself, not into a bin. @return true only when it is really gone, or its folder cannot be asked any more */
+    fun delete(where: String): Boolean {
+        if (where.startsWith("content:")) {
+            try { DocumentsContract.deleteDocument(context.contentResolver, Uri.parse(where)) } catch (e: Exception) { }
+            return length(where) < 0
+        }
+        val f = File(where); if (f.exists() && !f.delete()) try { java.io.RandomAccessFile(f, "rw").use { it.setLength(0) }; f.delete() } catch (e: Exception) { }
+        return !f.exists()
+    }
+    /** The app's own folders, where nothing else puts files. */
+    fun own(): List<File> = listOfNotNull(phone, card)
     fun uri(where: String): Uri = if (where.startsWith("content:")) Uri.parse(where) else Uri.fromFile(File(where))
 }

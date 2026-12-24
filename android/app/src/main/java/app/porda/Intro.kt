@@ -20,14 +20,16 @@ class Intro(context: Context, private val ground: Int, private val done: () -> U
     private val letters = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD); color = 0xFFFFFFFF.toInt() }
     private val path = Path()
     private var ms = 0f; private var over = false
-    private val clock = ValueAnimator.ofFloat(0f, LENGTH).apply { duration = LENGTH.toLong(); interpolator = LinearInterpolator(); addUpdateListener { ms = it.animatedValue as Float; if (ms >= LENGTH) end() else invalidate() } }
+    private val clock = ValueAnimator.ofFloat(0f, LENGTH).apply { duration = LENGTH.toLong(); interpolator = LinearInterpolator(); addUpdateListener { ms = it.animatedValue as Float; if (ms >= LENGTH) leave() else redraw() } }
     private companion object { const val LENGTH = 3200f; const val REST = "inema" }
 
     init { isClickable = true; contentDescription = context.getString(R.string.app_name) }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); clock.start() }
     override fun onDetachedFromWindow() { clock.cancel(); super.onDetachedFromWindow() }
-    @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_UP) end(); return true }
-    fun end() { if (over) return; over = true; clock.cancel(); post(done) }
+    @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_UP) leave(); return true }
+    private fun redraw() = invalidate()
+    /** Not called end(): inside the animator's block that name is the animator's own, which then calls itself until the app dies. */
+    fun leave() { if (over) return; over = true; clock.cancel(); post(done) }
 
     private fun ease(v: Float) = 1 - (1 - v.coerceIn(0f, 1f)).pow(3)
     private fun both(x: Float): Float { val v = x.coerceIn(0f, 1f); return if (v < .5f) 4 * v * v * v else 1 - (-2 * v + 2).pow(3) / 2 }
