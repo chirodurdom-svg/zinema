@@ -1,5 +1,9 @@
 # Changes
 
+## 2.1
+- Hold for speed is off at first, so resting a finger on the screen no longer speeds the film up. Turn it on in Settings, Player, *Slide and tap shortcuts*.
+- Everything from 2.0, which fixed the app closing by itself after opening.
+
 ## 2.0
 - **Fixed: the app closed by itself a few seconds after opening.** The end of the opening animation called itself again and again until Android stopped the app. It affected phones where system animations are on. The opening now has a test that runs before a release.
 - **Deleting a download gives its space back for certain.** The file is removed for good, not into a bin, and the app checks that it is gone. If a memory card was out, it tries again at the next start. Files left over from broken downloads are cleaned up as well.

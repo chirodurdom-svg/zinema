@@ -36,7 +36,7 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 | Slide up or down on the right | Volume |
 | Slide sideways | Seek |
 | Double-tap left or right | Back or forward 10 seconds |
-| Press and hold | Double speed |
+| Press and hold | Double speed (off at first, turn it on in Settings) |
 
 Every shortcut and every button can be switched off in **Settings, Player**.
 
