@@ -1,0 +1,15 @@
+# made on each computer
+/data/
+/apk/
+/host-kit/*.zip
+/host-kit/stage/
+/android/**/build/
+/android/.gradle/
+/android/.kotlin/
+/android/local.properties
+# the list of titles that is packed into the app
+/android/app/src/main/assets/library/
+# signing key: never public
+*.jks
+*.keystore
+keystore.properties

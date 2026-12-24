@@ -1,0 +1,12 @@
+{
+  "name": "Zinema",
+  "port": 4600,
+  "lan": true,
+  "syncMinutes": 30,
+  "servers": [
+    { "host": "172.16.50.7", "root": "/DHAKA-FLIX-7/" },
+    { "host": "172.16.50.10", "root": "/DHAKA-FLIX-10/" },
+    { "host": "172.16.50.12", "root": "/DHAKA-FLIX-12/" },
+    { "host": "172.16.50.14", "root": "/DHAKA-FLIX-14/" }
+  ]
+}

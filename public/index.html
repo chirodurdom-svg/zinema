@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0c0f14">
+<title>Zinema</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="top">
+  <div class="bar">
+    <a class="logo" href="/" aria-label="Zinema, home">Zinema</a>
+    <form id="search" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg>
+      <button type="button" id="scope" hidden></button>
+      <input id="q" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" aria-label="Search">
+      <kbd>/</kbd>
+    </form>
+    <a class="mine" href="/mylist">My list</a>
+  </div>
+  <nav id="nav" aria-label="Sections"></nav>
+</header>
+<main id="main" tabindex="-1"></main>
+<div id="player" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
