@@ -31,6 +31,16 @@ class FeatureTest {
         f.set(app.library, Library.State(linkedMapOf("hindi" to shelf("hindi", t("a", "hindi", 2024, 1080, audio = "Dual Audio"), t("b", "hindi", 2019, cam = true), t("c", "hindi", 1994, 1080)), "animation" to shelf("animation", t("k", "animation", 2015, 1080)), "anime" to shelf("anime", t("n", "anime", 2016, show = true, end = 2020)))))
     }
 
+    @Test fun newVersionMessage() {
+        val s = java.net.ServerSocket(0); var code = 9999; val part = "{\"file\":\"Z.apk\",\"size\":5,\"sha256\":\"x\"}"
+        kotlin.concurrent.thread(isDaemon = true) { try { while (true) s.accept().use { c -> val r = c.getInputStream().bufferedReader(); while (!r.readLine().isNullOrEmpty()) { }; val b = "{\"code\":$code,\"name\":\"$code\",\"arm64\":$part,\"arm\":$part}"; c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b".toByteArray()) } } catch (e: java.io.IOException) { } }
+        /** The app is opened. @return whether the page may show the message */
+        fun open(): Pair<Updates, Boolean> { val u = Updates(app); Updates::class.java.getDeclaredField("home").apply { isAccessible = true }.set(u, "http://127.0.0.1:${s.localPort}/"); val told = java.util.concurrent.CountDownLatch(1); u.found = { told.countDown() }; u.auto(); told.await(3, TimeUnit.SECONDS); return Pair(u, JSONObject(u.json()).optBoolean("ask")) }
+        assertTrue("first time", open().second); val (u, again) = open(); assertTrue("again when the app opens, although it just looked", again)
+        u.skip(); assertFalse("the cross", JSONObject(u.json()).getBoolean("ask")); assertFalse("stays away", open().second); assertEquals("Settings still has it", "available", JSONObject(open().first.json()).getString("state"))
+        code = 10000; assertTrue("the next version is offered", open().second)
+        app.settings["autoupdate"] = "0"; assertFalse("switched off", open().second); s.close()
+    }
     @Test fun filters() {
         val l = app.library; fun f(y: String = "", r: Int = 0, d: Boolean = false, nc: Boolean = false, h: Boolean = false) = ids(l.list("hindi", "", "title", 0, Library.Filter(y, r, d, nc, h))).toSet()
         assertEquals(setOf("a", "b", "c"), f()); assertEquals(setOf("a"), f(y = "2024")); assertEquals(setOf("c"), f(y = "1990s")); assertEquals(setOf("a", "c"), f(r = 1080)); assertEquals(setOf("a"), f(d = true)); assertEquals(setOf("a", "c"), f(nc = true))

@@ -227,7 +227,7 @@ class MainActivity : Activity() {
             if (key == "lock" && value == "1" && !app.gate.possible) { runOnUiThread { toast("Set a screen lock on this phone first") }; return }
             if (key == "lock" && value == "0" && app.settings.on("lock")) { runOnUiThread { app.gate.ask(this@MainActivity) { app.settings["lock"] = "0"; tell() } }; return }
             app.settings[key] = value
-            when (key) { "theme" -> runOnUiThread { paint() }; "hidewatched" -> app.library.played(); "kidsanime" -> app.library.only = app.profiles.sections(); "alerts", "autoget" -> { Episodes.plan(app); if (value == "1") askNotifications() }; "night" -> app.downloads.wake() }
+            when (key) { "theme" -> runOnUiThread { paint() }; "hidewatched" -> app.library.played(); "kidsanime" -> app.library.only = app.profiles.sections(); "alerts", "autoget" -> { Episodes.plan(app); if (value == "1") askNotifications() }; "night" -> app.downloads.wake(); "autodelete", "deleteafter" -> kotlin.concurrent.thread { app.downloads.expire() } }
         }
         /** Watchlist, watched marks and searches of this person. */
         @JavascriptInterface fun put(key: String, value: String) { val old = app.store.list("list").size; app.store.put(key, value); app.library.played(); if (key == "list" && app.store.list("list").size > old && app.settings.on("alerts")) askNotifications() }
@@ -253,6 +253,7 @@ class MainActivity : Activity() {
             "sync" -> app.refresh(true)
             "safe" -> { app.health.drawNormally(); runOnUiThread { recreate() } }
             "update" -> app.updates.next()
+            "skipupdate" -> app.updates.skip()
             "clearpictures" -> File(cacheDir, "pictures").listFiles()?.forEach { it.delete() }
             "clearhistory" -> { app.store.clear(); app.library.played() }
             "photo" -> runOnUiThread { pick(Intent(Intent.ACTION_GET_CONTENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE), 11) }
@@ -287,7 +288,7 @@ class MainActivity : Activity() {
 
     override fun onPause() { super.onPause(); wasAway = true; web?.onPause() }
     override fun onResume() {
-        super.onResume(); web?.onResume()
+        super.onResume(); web?.onResume(); if (web != null) app.updates.auto()
         if (wasAway) { wasAway = false; app.library.played(); app.refresh(); web?.evaluateJavascript("dispatchEvent(new Event('pordaback'))", null) }
     }
     override fun onDestroy() { app.updates.found = null; web?.let { frame.removeView(it); it.destroy() }; web = null; super.onDestroy() }

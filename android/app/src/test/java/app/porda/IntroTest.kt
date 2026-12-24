@@ -28,6 +28,13 @@ class IntroTest {
         repeat(50) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80)); i.draw(c) }
         assertEquals(1, ended)
     }
+    @Test fun whenItIsQuiet() {
+        val i = open(); val am = i.context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager; val s = shadowOf(am)
+        fun playing(usage: Int) = s.setActivePlaybackConfigurationsFor(listOf(android.media.AudioAttributes.Builder().setUsage(usage).build()))
+        am.ringerMode = android.media.AudioManager.RINGER_MODE_NORMAL; assertFalse(i.quiet(am)); am.ringerMode = android.media.AudioManager.RINGER_MODE_VIBRATE; assertFalse("vibrate", i.quiet(am))
+        playing(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION); assertFalse("touch sounds", i.quiet(am)); playing(android.media.AudioAttributes.USAGE_MEDIA); assertTrue("music", i.quiet(am))
+        s.setActivePlaybackConfigurationsFor(emptyList()); am.ringerMode = android.media.AudioManager.RINGER_MODE_SILENT; assertTrue("silent", i.quiet(am))
+    }
     @Test fun aTapSkipsIt() {
         val i = open(); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500)); val t = SystemClock.uptimeMillis()
         i.onTouchEvent(MotionEvent.obtain(t, t, MotionEvent.ACTION_UP, 5f, 5f, 0)); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5)); assertEquals(1, ended)

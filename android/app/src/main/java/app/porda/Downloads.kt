@@ -28,6 +28,8 @@ class Download(val id: String, val title: String, val name: String, val label: S
     @Volatile var got = 0L
     @Volatile var checked = 0L
     @Volatile var speed = 0L
+    /** When it was watched to the end, while "Delete after watching" is on. */
+    @Volatile var watched = 0L
     @Volatile var error = ""
     /** Asked for by hand although downloads wait for the night. */
     @Volatile var now = false
@@ -59,12 +61,13 @@ class Downloads(private val context: Context) {
             for (i in 0 until a.length()) a.getJSONObject(i).let { o ->
                 val d = Download(o.getString("id"), o.getString("title"), o.getString("name"), o.getString("label"), o.getString("url"), o.getString("file").let { if (it.startsWith("/") || it.startsWith("content:")) it else File(places.phone, it).path }, o.getLong("size"), o.getString("state"))
                 d.part = o.optString("part").ifEmpty { if (d.label.contains(", ")) d.label.substringBefore(", ") else "" }
+                d.watched = o.optLong("watched", 0)
                 d.got = if (d.state == "done") d.size else o.optLong("got", -1).let { if (it >= 0) it else maxOf(0, places.length(d.file)) }
                 if (d.state == "running") d.state = "queued"   // the phone was switched off in between: goes on when the app opens
                 all.add(d)
             }
         } catch (e: Exception) { }
-        kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { try { tidy() } catch (e: Throwable) { } }
+        kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { try { tidy(); expire() } catch (e: Throwable) { } }
     }
 
     // Files that could not be deleted at once, for example because the card was out: tried again at each start.
@@ -83,7 +86,7 @@ class Downloads(private val context: Context) {
     private fun there(d: Download): Boolean { val n = System.currentTimeMillis(); if (n - d.checked < 15_000) return true; if (places.length(d.file) < 0) return false; d.checked = n; return true }
 
     @Synchronized fun save() {
-        val a = JSONArray(); for (d in all) a.put(JSONObject().put("id", d.id).put("title", d.title).put("name", d.name).put("label", d.label).put("part", d.part).put("url", d.url).put("file", d.file).put("size", d.size).put("got", d.got).put("state", d.state))
+        val a = JSONArray(); for (d in all) a.put(JSONObject().put("id", d.id).put("title", d.title).put("name", d.name).put("label", d.label).put("part", d.part).put("url", d.url).put("file", d.file).put("size", d.size).put("got", d.got).put("state", d.state).put("watched", d.watched))
         try { val t = File(store.path + ".tmp"); t.writeText(a.toString()); if (!t.renameTo(store)) { store.delete(); t.renameTo(store) } } catch (e: IOException) { }
     }
     @Synchronized fun find(id: String): Download? = all.firstOrNull { it.id == id }
@@ -139,6 +142,21 @@ class Downloads(private val context: Context) {
     fun pause(id: String) { find(id)?.let { if (it.state != "done") { it.state = "paused"; it.speed = 0; save(); ring() } } }
     fun resume(id: String) { find(id)?.let { if (it.state != "done") { it.error = ""; it.now = true; it.state = "queued"; save(); start() } } }
     fun delete(id: String) { val d = find(id) ?: return; d.state = "deleted"; synchronized(this) { all.remove(d) }; save(); note(d).delete(); remove(d.file) }
+
+    // ---- delete after watching: at once, or some hours later
+    /** The video in the player; it is never deleted while it is open. */
+    @Volatile var playing = ""
+    fun watched(id: String) { if (context.app.settings.on("autodelete")) find(id)?.takeIf { it.state == "done" }?.let { it.watched = System.currentTimeMillis(); save() } }
+    /** Opened again before its time was up: the hours are counted from now. */
+    fun opened(id: String) { playing = id; find(id)?.takeIf { it.watched > 0 }?.let { it.watched = System.currentTimeMillis(); save() } }
+    /** Deletes what is due and asks Android to come back for the next one. */
+    @Synchronized fun expire(now: Long = System.currentTimeMillis()) {
+        val set = context.app.settings
+        if (!set.on("autodelete")) { if (all.any { it.watched > 0 }) { all.forEach { it.watched = 0 }; save() }; Expire.plan(context, -1); return }   // switched off: nothing may go later by surprise
+        val wait = maxOf(0, set.int("deleteafter")) * 3_600_000L
+        all.filter { it.watched > 0 && it.state == "done" && it.id != playing && now >= it.watched + wait }.forEach { delete(it.id) }
+        Expire.plan(context, all.filter { it.watched > 0 && it.id != playing }.minOfOrNull { it.watched + wait - now } ?: -1)
+    }
 
     private fun start() { ring(); val i = Intent(context, DownloadService::class.java); try { if (Build.VERSION.SDK_INT >= 26) context.startForegroundService(i) else context.startService(i) } catch (e: Exception) { } }
 }
@@ -251,4 +269,18 @@ class NightAlarm : android.content.BroadcastReceiver() {
         fun set(c: Context, ms: Long) { try { (c.getSystemService(Context.ALARM_SERVICE) as android.app.AlarmManager).setAndAllowWhileIdle(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + ms, PendingIntent.getBroadcast(c, 9, Intent(c, NightAlarm::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)) } catch (e: Exception) { } }
     }
     override fun onReceive(c: Context, i: Intent) { try { (c.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "porda:night").acquire(20_000) } catch (e: Exception) { }; c.app.downloads.wake() }
+}
+
+/** Wakes the app when a watched download is due, also after the phone was restarted. */
+class Expire : android.app.job.JobService() {
+    companion object {
+        fun plan(c: Context, ms: Long) {
+            try {
+                val s = c.getSystemService(Context.JOB_SCHEDULER_SERVICE) as android.app.job.JobScheduler
+                if (ms < 0) s.cancel(8) else s.schedule(android.app.job.JobInfo.Builder(8, android.content.ComponentName(c, Expire::class.java)).setMinimumLatency(ms + 1000).setPersisted(true).build())
+            } catch (e: Exception) { }
+        }
+    }
+    override fun onStartJob(p: android.app.job.JobParameters): Boolean { thread(name = "expire") { try { app.downloads.expire() } catch (e: Throwable) { }; jobFinished(p, false) }; return true }
+    override fun onStopJob(p: android.app.job.JobParameters) = true
 }

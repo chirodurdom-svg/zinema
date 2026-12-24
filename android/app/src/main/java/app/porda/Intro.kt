@@ -43,13 +43,17 @@ class Intro(context: Context, private val ground: Int, private val tuneOn: Boole
     /** Not called end(): that once meant the animator's own end(), which called itself until the app died. */
     fun leave() { if (over) return; over = true; hush(); post(done) }
 
+    /** Only on silent, not on vibrate: films are heard then too. Android's own "is music active" also says yes for touch sounds and for a moment after them, so the players are asked themselves. */
+    internal fun quiet(am: AudioManager): Boolean = am.ringerMode == AudioManager.RINGER_MODE_SILENT ||
+        (if (android.os.Build.VERSION.SDK_INT >= 26) am.activePlaybackConfigurations.any { it.audioAttributes.usage == AudioAttributes.USAGE_MEDIA } else am.isMusicActive)
     /** A soft tune; silent when the phone is, or when music is playing already. */
     private fun sound() {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
-        if (!tuneOn || am.ringerMode != AudioManager.RINGER_MODE_NORMAL || am.isMusicActive) return
+        if (!tuneOn) return
         try {
+            if (quiet(am)) return
             val f = context.assets.openFd("intro.m4a"); val p = MediaPlayer(); tune = p
-            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+            p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build())
             p.setDataSource(f.fileDescriptor, f.startOffset, f.length); f.close(); p.setVolume(0.6f, 0.6f); p.setOnPreparedListener { if (tune === it) it.start() }; p.setOnErrorListener { _, _, _ -> hush(); true }; p.prepareAsync()
         } catch (e: Exception) { hush() }   // built without the tune
     }

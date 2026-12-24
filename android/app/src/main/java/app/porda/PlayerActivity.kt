@@ -86,7 +86,7 @@ class PlayerActivity : Activity() {
     private var boost = 0                                         // percent above the full volume
     private var sleepAt = 0L; private var sleepAtEnd = false
     private var preview: Preview? = null; private lateinit var picture: android.widget.ImageView
-    private val seenFiles = ArrayList<String>()                  // downloads that were watched to the end
+    private var seenFile = ""                                    // the download that was just watched to the end
     private var delay = 0L; private var speed = 1f; private var fit = 0
     private var locked = false; private var shown = true; private var dragging = false
     private var savedAt = 0L; private var panel = ""; private var alive = true; private var noisy = false
@@ -195,7 +195,7 @@ class PlayerActivity : Activity() {
     private fun reload() { val w = wantPlay; save(); begin(time); wantPlay = w }
     private fun begin(from: Long) {
         val c = clips.getOrNull(at) ?: return
-        sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
+        app.downloads.opened(c.id); sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
         heading.text = c.name; about(c, c.res)
         val series = clips.size > 1 && (nextClip() != null || at > 0 && isShow(c))
         for ((b, on) in listOf(prevButton to (at > 0), nextButton to (nextClip() != null))) { b.visibility = if (series) View.VISIBLE else View.GONE; b.isEnabled = on; b.isFocusable = on; b.alpha = if (on) 1f else 0.35f }
@@ -290,9 +290,9 @@ class PlayerActivity : Activity() {
     }
     private fun fail(message: String) { spinner.visibility = View.GONE; if (locked) lock(false); troubleText.text = message; trouble.visibility = View.VISIBLE; trouble.getChildAt(1).requestFocus() }
 
-    private fun seenToEnd() { val c = clips.getOrNull(at) ?: return; if (set.on("autodelete") && app.downloads.local(c.id) != null) seenFiles.add(c.id) }
+    private fun seenToEnd() { val c = clips.getOrNull(at) ?: return; seenFile = c.id; app.downloads.watched(c.id) }
     /** Watched downloads go once the player has let go of them. */
-    private fun sweep() { if (seenFiles.isEmpty()) return; val l = seenFiles.toList(); seenFiles.clear(); val d = app.downloads; main.post { closer.execute { l.forEach { d.delete(it) } } } }
+    private fun sweep() { if (seenFile.isEmpty()) return; seenFile = ""; val d = app.downloads; main.post { closer.execute { d.expire() } } }
     private fun save() { val c = clips.getOrNull(at) ?: return; savedAt = System.currentTimeMillis(); app.store.save(c.title, c.id, nextClip()?.id, (time / 1000).toInt(), (length / 1000).toInt()) }
 
     // ---- audio and subtitles: the last choice is remembered for the next film
@@ -604,7 +604,7 @@ class PlayerActivity : Activity() {
     override fun onDestroy() {
         alive = false; main.removeCallbacksAndMessages(null); if (Remote.player === this) Remote.player = null
         if (behind) { behind = false; SoundService.hide(this) }
-        if (seenFiles.isEmpty() && length > 60_000 && time > length * 0.97) seenToEnd()
-        away(); val l = seenFiles.toList(); val d = app.downloads; if (l.isNotEmpty()) closer.execute { l.forEach { d.delete(it) } }; super.onDestroy()
+        if (seenFile.isEmpty() && length > 60_000 && time > length * 0.97) seenToEnd()
+        away(); val d = app.downloads; if (d.playing == clips.getOrNull(at)?.id) d.playing = ""; closer.execute { d.expire() }; super.onDestroy()
     }
 }

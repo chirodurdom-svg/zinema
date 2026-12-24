@@ -14,6 +14,22 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = App::class)
 class DeleteTest {
+    @Test fun afterWatching() {
+        val app = RuntimeEnvironment.getApplication() as App; val dir = app.downloads.places.phone; val hour = 3_600_000L
+        val l = JSONArray(); for (id in listOf("a", "b", "c")) { File(dir, "$id.mkv").writeBytes(ByteArray(1000)); l.put(JSONObject().put("id", id).put("title", "t").put("name", id).put("label", "").put("url", "http://127.0.0.1:9/x").put("file", "$id.mkv").put("size", 1000).put("got", 1000).put("state", "done")) }
+        File(app.filesDir, "downloads.json").writeText(l.toString())
+        val d = Downloads(app); val now = System.currentTimeMillis(); fun left() = listOf("a", "b", "c").filter { File(dir, "$it.mkv").exists() }.joinToString("")
+        val jobs = app.getSystemService(android.content.Context.JOB_SCHEDULER_SERVICE) as android.app.job.JobScheduler
+        assertEquals("off at first", "0", app.settings["autodelete"]); d.watched("a"); d.expire(now + 1000 * hour); assertEquals("abc", left())
+        app.settings["autodelete"] = "1"; d.expire(now + 1000 * hour); assertEquals("seen before it was on", "abc", left())
+        app.settings["deleteafter"] = "6"; d.watched("a"); d.expire(now + 5 * hour); assertEquals("abc", left()); assertTrue("comes back for it", jobs.allPendingJobs.any { it.id == 8 })
+        assertTrue("kept over a restart", Downloads(app).find("a")!!.watched >= now)
+        d.opened("a"); d.expire(now + 7 * hour); assertEquals("open in the player", "abc", left()); d.playing = ""; d.expire(now + 7 * hour); assertEquals("bc", left())
+        assertFalse("nothing left to wait for", jobs.allPendingJobs.any { it.id == 8 })
+        app.settings["autodelete"] = "0"; d.expire(); app.settings["autodelete"] = "1"
+        d.watched("b"); app.settings["autodelete"] = "0"; d.expire(now + 99 * hour); app.settings["autodelete"] = "1"; d.expire(now + 99 * hour); assertEquals("switched off forgets", "bc", left())
+        app.settings["deleteafter"] = "0"; d.watched("b"); d.expire(); assertEquals("instantly", "c", left())
+    }
     @Test fun nothingStaysBehind() {
         val app = RuntimeEnvironment.getApplication() as App; val dir = app.downloads.places.phone
         fun file(n: String, age: Long = 0) = File(dir, n).apply { writeBytes(ByteArray(50_000)); setLastModified(System.currentTimeMillis() - age) }

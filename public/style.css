@@ -51,13 +51,19 @@ h2{font-size:23px}.row>header a{color:var(--dim)}.row>header a:hover{color:var(-
 .track{position:relative}
 .strip{display:flex;gap:12px;overflow-x:auto;padding:4px var(--pad) 8px;scroll-padding:0 var(--pad);scroll-snap-type:x proximity;scrollbar-width:none}
 .strip .card{flex:0 0 clamp(124px,12.2vw,182px);scroll-snap-align:start}
+/* long lists: blocks that are not near the screen are not laid out or painted */
+.grid.block{grid-template-columns:repeat(2,1fr);padding:5px;margin:-5px;content-visibility:auto;contain-intrinsic-size:auto var(--block,1000px)}.block+.grid.block{margin-top:17px}
+@media(min-width:368px){.grid.block{grid-template-columns:repeat(3,1fr)}}@media(min-width:487px){.grid.block{grid-template-columns:repeat(4,1fr)}}@media(min-width:700px){.grid.block{grid-template-columns:repeat(6,1fr)}}@media(min-width:1500px){.grid.block{grid-template-columns:repeat(12,1fr)}}
+/* rows fling freely under the finger */
+.app .strip{scroll-snap-type:none}.app .row{contain-intrinsic-size:auto 298px}
+.docked .strip .card{content-visibility:auto;contain-intrinsic-size:auto 124px auto 240px}.docked .strip h3{min-height:2.6em}
 .arrow{position:absolute;top:0;bottom:64px;width:calc(var(--pad) - 4px);min-width:34px;border:0;background:#0c0f14c9;opacity:0;font-size:30px;transition:opacity .15s;z-index:2}.arrow.r{right:0}.arrow.l{left:0}
 .track:hover .arrow:not(:disabled),.arrow:focus-visible{opacity:1}
 .card{display:block;min-width:0;position:relative}
 .pic{position:relative;aspect-ratio:2/3;border-radius:6px;overflow:hidden;background:var(--up2);display:grid;place-items:center}
 .pic img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity .25s}.pic img.wait{opacity:0}
 .pic b{font:600 17px/1.2 var(--show);padding:12px;text-align:center;color:var(--dim);overflow-wrap:anywhere}
-.card:hover .pic{box-shadow:0 0 0 2px var(--amber)}
+@media(hover:hover){.card:hover .pic{box-shadow:0 0 0 2px var(--amber)}}
 .tag{position:absolute;right:6px;top:6px;background:#0c0f14e0;border-radius:4px;font-size:12px;font-weight:600;padding:1px 6px}.tag.cam{right:auto;left:6px;color:#ff9b7d}
 .bar2{position:absolute;left:0;right:0;bottom:0;height:4px;background:#0009}.bar2 i{display:block;height:100%;background:var(--amber)}
 .card h3{font:600 14px/1.3 var(--sans);margin-top:8px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -170,4 +176,23 @@ h2{font-size:23px}.row>header a{color:var(--dim)}.row>header a:hover{color:var(-
 @media(max-width:760px){:root{--top:104px}.logo{font-size:22px}kbd{display:none}.mine{font-size:14px}
 #nav{overflow-x:auto;scrollbar-width:none}#nav>div{position:static}.drop,.drop.two{left:0;right:0;width:auto;grid-template-columns:1fr 1fr}.drop a{gap:8px}.drop span{display:none}
 .hero{height:72vh}.slide .in img{display:none}.arrow{display:none}.head{min-height:320px}.file .s:not(.z){display:none}.ctl input[type=range]{display:none}.ctl{flex-wrap:wrap;justify-content:space-between;gap:0}.ctl .time{order:-1;flex:0 0 100%;margin:0;font-size:13px}.ctl .ib{min-width:34px;padding:0 4px}.ctl [data-a=mute]{display:none}.menu{right:16px;bottom:112px}.x{opacity:1}.app .hero{height:62vh}}
-@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+/* ---- movement: short, and only of what the graphics chip moves by itself */
+*{-webkit-tap-highlight-color:transparent}
+.btn,.round,.bin,.get,.ib,.x,.chips button,.tabs a,.face,.themes i,.card .pic,#dock svg,#mic,#toast button{transition:transform .16s cubic-bezier(.2,.7,.3,1),background-color .16s,color .16s,opacity .16s}
+.btn:active,.chips button:active,.tabs a:active{transform:scale(.95)}.round:active,.bin:active,.get:active,.x:active,#mic:active,button.face:active,.themes button:active i,#dock a:active svg{transform:scale(.88)}.card:active .pic{transform:scale(.97)}
+.set,.file,.person,.ep>button,.sheet button,#recent button,#dock a{transition:background-color .16s,color .16s}.file:active,.person:active,.ep>button:first-child:active,#recent button:active{background-color:var(--up2)}
+#dock .on::before{animation:grow .22s cubic-bezier(.2,.7,.3,1)}
+.sheet,.crop{animation:fade .2s}.sheet>div,.sheet>form{animation:rise .26s cubic-bezier(.2,.8,.2,1)}.sheet.mid>div,.crop>div{animation:pop .22s cubic-bezier(.2,.8,.2,1)}
+.sheet.out,.crop.out{animation:gone .2s forwards;pointer-events:none}.sheet.out>div,.sheet.out>form{transform:translateY(60px);transition:transform .2s ease-in}.sheet.mid.out>div,.crop.out>div{transform:scale(.96)}
+#toast{animation:toast .2s cubic-bezier(.2,.7,.3,1)}#toast.out{opacity:0;transition:opacity .16s}
+@keyframes fade{from{opacity:0}}@keyframes gone{to{opacity:0}}@keyframes rise{from{transform:translateY(100%)}}@keyframes pop{from{transform:scale(.94);opacity:0}}@keyframes grow{from{transform:scaleX(0)}}@keyframes toast{from{opacity:0;transform:translate(-50%,12px)}}
+@media(prefers-reduced-motion:reduce){*,*::before{transition:none!important}*:not(.spin),*::before{animation:none!important}}
+/* a newer version */
+.sheet.mid{align-items:center;padding:20px}.sheet.mid>div{position:relative;width:min(360px,100%);border-radius:14px;padding:22px 20px 20px}.sheet.mid h2{padding:0 44px 6px 0}.sheet.mid p{margin:0;color:var(--dim)}
+.sheet.mid .cross{position:absolute;top:8px;right:8px;width:48px;min-height:48px;padding:0;justify-content:center;border-radius:50%}.sheet.mid .cross svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.sheet.mid .meter{display:block;height:4px;margin:14px 0;border-radius:2px;background:var(--line);overflow:hidden}.sheet.mid .meter i{display:block;height:100%;background:var(--amber)}
+.sheet.mid .save{min-height:48px;justify-content:center;background:#f1efe9;color:#111419;font-weight:600}.sheet.mid .save:disabled{opacity:.5}
+/* settings have a search of their own instead of the one for films */
+.insettings #top{display:none}.insettings #main{--top:0px}.page .sethead{margin-bottom:14px}.page .sethead h1{font-size:36px}
+.setfind{display:flex;align-items:center;gap:10px;height:50px;padding:0 14px;margin-bottom:14px;background:var(--up);border:1px solid var(--line);border-radius:10px;transition:border-color .16s}.setfind:focus-within{border-color:var(--amber)}.setfind svg{flex:none;width:21px;fill:none;stroke:var(--dim);stroke-width:2;stroke-linecap:round}.setfind input{flex:1;min-width:0;height:100%;border:0;outline:0;background:none;font-size:16px}.setfind input::placeholder{color:var(--dim)}.setfind input::-webkit-search-cancel-button{filter:invert(1) grayscale(1)}
+#setbody .none{padding:28px 4px}

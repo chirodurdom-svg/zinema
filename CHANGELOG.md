@@ -1,5 +1,13 @@
 # Changes
 
+## 2.3
+- Smoother: buttons, pages, menus and messages move softly, and long lists scroll without hitches.
+- Going back from a film returns to the exact place in the list.
+- Settings has a search of its own and a big title. The film search is not shown there.
+- Delete after watching stays off until you turn it on in Settings, Downloads. Then choose when: instantly, or 1 hour to 7 days after watching.
+- A new version shows as a message when the app opens, with an Update button. The cross in the corner puts that version away.
+- The sound of the opening also plays when the phone is on vibrate, and touch sounds no longer keep it silent.
+
 ## 2.2
 **Player**
 - New layout: audio, subtitles, sleep timer and episodes along the top; lock, mute, previous, play, next and screen size along the bottom. Blue seek bar. The resolution stands beside the year or episode.
