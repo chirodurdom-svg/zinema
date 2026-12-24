@@ -153,8 +153,9 @@ try {
     Text $nf $story
     & gh release create "v$Version" "$apk\$big" "$apk\$old" "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
     if ($LASTEXITCODE) { throw 'The release was not finished. Check the internet and run PUBLISH again; it takes the next version number.' }
-    $got = ''; foreach ($i in 1..6) { Start-Sleep 3; try { $got = (New-Object Net.WebClient).DownloadString("https://github.com/$repo/releases/latest/download/version.json") } catch { }; if ($got -match "`"code`":$code,") { break } }
-    if ($got -notmatch "`"code`":$code,") { throw "Uploaded, but GitHub does not show it as the newest yet. Look at https://github.com/$repo/releases" }
+    # Asked directly: the public address can show the version before for a few minutes.
+    $got = ''; foreach ($i in 1..6) { $got = & gh api "repos/$repo/releases/latest" --jq .tag_name; if ($got -eq "v$Version") { break }; Start-Sleep 3 }
+    if ($got -ne "v$Version") { throw "Uploaded, but GitHub does not name it as the newest. Look at https://github.com/$repo/releases" }
     Say "DONE. Zinema $Version is on https://github.com/$repo/releases/latest"
     Write-Host 'Phones with the app find it by themselves, or through Settings, App, Check for updates.' -ForegroundColor Green
 } catch {
