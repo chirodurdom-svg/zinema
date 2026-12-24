@@ -32,13 +32,16 @@ import java.util.concurrent.TimeUnit
 
 /** Shows the pages. They ask for /api and /img like on the website; the answers are made here, on the phone. */
 class MainActivity : Activity() {
-    private companion object { const val HOME = "https://appassets.androidplatform.net" }
+    private companion object { var shownReport = false; const val HOME = "https://appassets.androidplatform.net" }
     private lateinit var frame: FrameLayout
     private var web: WebView? = null
     private val images by lazy { Images(File(cacheDir, "pictures")) }
     private var wasAway = false
     private var intro: Intro? = null
     private var keyboardUp = false
+    private var told: Boolean
+        get() = shownReport
+        set(v) { shownReport = v }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
@@ -49,12 +52,30 @@ class MainActivity : Activity() {
             val up = i.isVisible(WindowInsets.Type.ime()); if (up != keyboardUp) { keyboardUp = up; web?.evaluateJavascript("dispatchEvent(new CustomEvent('keyboard',{detail:$up}))", null) }
             WindowInsets.CONSUMED
         }
+        val report = app.health.report
+        if (saved == null && report.isNotEmpty() && !told) { told = true; showReport(report) { begin(null) } } else begin(saved)
+    }
+
+    private fun begin(saved: Bundle?) {
         openPages(if (intent?.getStringExtra("page") == "downloads") "/downloads" else "/")
         app.refresh()
         app.updates.found = { runOnUiThread { web?.postDelayed({ web?.evaluateJavascript("dispatchEvent(new Event('updateready'))", null) }, 4000) } }; app.updates.auto()
-        if (saved == null && intent?.getStringExtra("page") == null && (Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled())) {
-            intro = Intro(this, ground()) { intro?.let { frame.removeView(it) }; intro = null; web?.requestFocus(); reportCrash() }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
-        } else reportCrash()
+        if (saved == null && intent?.getStringExtra("page") == null && (Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()))
+            intro = Intro(this, ground()) { intro?.let { frame.removeView(it) }; intro = null; web?.requestFocus(); app.health.mark("intro done") }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+    }
+
+    /** Before anything that could break again is started: what went wrong last time, ready to send. */
+    private fun showReport(text: String, go: () -> Unit) {
+        val d = resources.displayMetrics.density; fun px(v: Int) = (v * d).toInt()
+        val page = android.widget.LinearLayout(this).apply { orientation = android.widget.LinearLayout.VERTICAL; setPadding(px(20), px(24), px(20), px(16)); setBackgroundColor(ground()); isClickable = true }
+        fun line(s: String, size: Float, c: Int) = android.widget.TextView(this).apply { this.text = s; textSize = size; setTextColor(c) }
+        page.addView(line("The app closed by itself last time", 22f, Color.WHITE)); page.addView(line("Please send this report, it says why. Then open the app." + if (app.health.safe) " It now starts in safe mode." else "", 15f, 0xFFB4B9C3.toInt()).apply { setPadding(0, px(8), 0, px(12)) })
+        page.addView(android.widget.ScrollView(this).apply { addView(line(text, 11.5f, 0xFFB4B9C3.toInt()).apply { typeface = android.graphics.Typeface.MONOSPACE; setTextIsSelectable(true) }) }, android.widget.LinearLayout.LayoutParams(-1, 0, 1f))
+        fun button(s: String, act: () -> Unit) = page.addView(android.widget.Button(this).apply { this.text = s; isAllCaps = false; textSize = 16f; setOnClickListener { act() } }, android.widget.LinearLayout.LayoutParams(-1, -2))
+        button("Send the report") { try { startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null)) } catch (e: Exception) { } }
+        button("Copy") { (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("report", text)) }
+        button("Open the app") { frame.removeView(page); go() }
+        frame.addView(page, FrameLayout.LayoutParams(-1, -1)); page.getChildAt(page.childCount - 1).requestFocus()
     }
 
     /** The dark ground of the chosen theme, also behind the system bars. The pages have the same five in app.js. */
@@ -72,7 +93,8 @@ class MainActivity : Activity() {
         val w = try { WebView(this) } catch (e: Exception) {
             AlertDialog.Builder(this).setMessage("This app needs \"Android System WebView\". Install or update it from the Play Store, then open the app again.").setPositiveButton("Close") { _, _ -> finish() }.show(); return
         }
-        web = w
+        web = w; app.health.mark("pages $path")
+        if (app.health.safe) w.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
          w.overScrollMode = View.OVER_SCROLL_NEVER; w.isVerticalScrollBarEnabled = false; w.isHorizontalScrollBarEnabled = false
         w.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; allowFileAccess = false; allowContentAccess = false; textZoom = 100; setSupportZoom(false) }
         w.addJavascriptInterface(Bridge(), "Native")
@@ -89,6 +111,7 @@ class MainActivity : Activity() {
         }
         // Android may stop the page engine to free memory: start it again instead of closing the app.
         override fun onRenderProcessGone(v: WebView, d: RenderProcessGoneDetail): Boolean {
+            app.health.mark("page engine gone, crashed ${if (Build.VERSION.SDK_INT >= 26) d.didCrash() else null}")
             (v.parent as? ViewGroup)?.removeView(v); v.destroy(); web = null
             if (!isFinishing && !isDestroyed) openPages("/")
             return true
@@ -116,10 +139,11 @@ class MainActivity : Activity() {
     /** The work happens when the page starts reading, so one slow picture never holds up the others. */
     private fun later(type: String, make: () -> InputStream) = WebResourceResponse(type, if (type.startsWith("image")) null else "utf-8", 200, "OK", mapOf("Cache-Control" to if (type.startsWith("image")) "max-age=86400" else "no-store"), object : InputStream() {
         private var s: InputStream? = null
-        private fun get(): InputStream = s ?: try { make() } catch (e: IOException) { throw e } catch (e: Exception) { throw IOException(e) }.also { s = it }
-        override fun read(): Int = get().read()
-        override fun read(b: ByteArray, off: Int, len: Int): Int = get().read(b, off, len)
-        override fun close() { s?.close() }
+        private fun get(): InputStream = s ?: try { make() } catch (e: IOException) { throw e } catch (e: Throwable) { throw IOException(e.toString()) }.also { s = it }
+        override fun read(): Int = try { get().read() } catch (e: IOException) { throw e } catch (e: Throwable) { throw IOException(e.toString()) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = try { get().read(b, off, len) } catch (e: IOException) { throw e } catch (e: Throwable) { throw IOException(e.toString()) }
+        override fun available(): Int = 0
+        override fun close() { try { s?.close() } catch (e: Throwable) { } }
     })
 
     private fun api(name: String, q: (String) -> String): String {
@@ -170,13 +194,14 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
-            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
+            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
         @JavascriptInterface fun update(): String = app.updates.json()
         @JavascriptInterface fun set(key: String, value: String) { app.settings[key] = value; if (key == "theme") runOnUiThread { paint() } }
         @JavascriptInterface fun act(what: String) { when (what) {
             "resetplayer" -> app.settings.resetPlayer()
             "sync" -> app.refresh(true)
+            "safe" -> { app.health.drawNormally(); runOnUiThread { recreate() } }
             "update" -> app.updates.next()
             "clearpictures" -> File(cacheDir, "pictures").listFiles()?.forEach { it.delete() }
             "clearhistory" -> app.store.clear()
@@ -190,7 +215,7 @@ class MainActivity : Activity() {
         @JavascriptInterface fun wifiOnly(): Boolean = app.downloads.wifiOnly
         @JavascriptInterface fun setWifiOnly(on: Boolean) { app.downloads.wifiOnly = on }
         @JavascriptInterface fun downloads(): String = app.downloads.list()
-        @JavascriptInterface fun play(title: String, file: String) = runOnUiThread { startActivity(PlayerActivity.stream(this@MainActivity, title, file)) }
+        @JavascriptInterface fun play(title: String, file: String) = runOnUiThread { app.health.mark("play"); startActivity(PlayerActivity.stream(this@MainActivity, title, file)) }
         /** @return a message when it could not be done */
         @JavascriptInterface fun download(what: String, file: String, title: String?): String {
             val d = app.downloads
@@ -217,13 +242,4 @@ class MainActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { intro?.let { it.end(); return }; val w = web; if (w != null && w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed() }
-
-    /** After a crash the next start shows what happened, ready to copy and send. */
-    private fun reportCrash() {
-        val f = app.crashFile; if (!f.exists()) return
-        val text = try { f.readText() } catch (e: IOException) { return } finally { f.delete() }
-        AlertDialog.Builder(this).setTitle("${getString(R.string.app_name)} closed by itself last time").setMessage(text.take(700))
-            .setPositiveButton("Copy the report") { _, _ -> (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("report", text)) }
-            .setNegativeButton("Close", null).show()
-    }
 }

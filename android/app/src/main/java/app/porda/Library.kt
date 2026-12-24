@@ -194,9 +194,9 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
                         if (!r.href.endsWith("/")) continue
                         val name = Parse.decode(r.href.substring(s.root.length, r.href.length - 1))
                         val roots = if (Parse.isSplit(name)) Net.folder(s.host, r.href).map { it.href }.filter { it.endsWith("/") } else listOf(r.href)
-                        for (root in roots) try { category(s.host, root, all) } catch (e: Exception) { problems.add("${s.host}: ${e.message}") }
+                        for (root in roots) try { category(s.host, root, all) } catch (e: Throwable) { problems.add("${s.host}: ${e.message ?: e}") }
                     }
-                } catch (e: Exception) { problems.add("${s.host}: ${e.message}") }   // server down: the old list stays
+                } catch (e: Throwable) { problems.add("${s.host}: ${e.message ?: e}") }   // server down: the old list stays
             }
             pool.shutdown(); pool.awaitTermination(15, TimeUnit.MINUTES)
             if (problems.isEmpty()) lastSync = System.currentTimeMillis()

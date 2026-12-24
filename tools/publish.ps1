@@ -123,15 +123,16 @@ try {
     & cmd /c "cd /d `"$android`" && .\gradlew.bat --console=plain :app:assembleRelease > `"$log`" 2>&1"
     if ($LASTEXITCODE) { Get-Content $log | Select-String '^e: |error:|What went wrong' -Context 0, 3 | Select-Object -First 8 | Out-Host; throw "The app could not be built. The whole report: $log" }
     $out = Join-Path $android 'app\build\outputs\apk\release'; $apk = Join-Path $root 'apk'; New-Item -ItemType Directory -Force $apk | Out-Null
-    Copy-Item "$out\app-arm64-v8a-release.apk" "$apk\Zinema.apk" -Force; Copy-Item "$out\app-armeabi-v7a-release.apk" "$apk\Zinema-old-devices.apk" -Force
+    $big = "Zinema-$Version.apk"; $old = "Zinema-$Version-old-devices.apk"; Get-ChildItem $apk -Filter 'Zinema*.apk' | Remove-Item
+    Copy-Item "$out\app-arm64-v8a-release.apk" "$apk\$big"; Copy-Item "$out\app-armeabi-v7a-release.apk" "$apk\$old"
     $signer = Read-Trim (Join-Path $android 'signer.txt'); $parts = @{}
-    foreach ($n in 'Zinema.apk', 'Zinema-old-devices.apk') {
+    foreach ($n in $big, $old) {
         $f = "$apk\$n"; $c = & "$sdk\build-tools\36.0.0\apksigner.bat" verify --print-certs $f
         if ($LASTEXITCODE -or -not ($c -match $signer)) { throw "$n is not signed with the right key, so phones would refuse it. Put your own porda.jks and keystore.properties back." }
         $b = & "$sdk\build-tools\36.0.0\aapt2.exe" dump badging $f | Select-Object -First 1; if ($b -notmatch "versionCode='$code' versionName='$([regex]::Escape($Version))'") { throw "$n is not version $Version." }
         $parts[$n] = [ordered]@{ file = $n; size = (Get-Item $f).Length; sha256 = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() }
     }
-    Text "$apk\version.json" (([ordered]@{ code = $code; name = $Version; arm64 = $parts['Zinema.apk']; arm = $parts['Zinema-old-devices.apk'] } | ConvertTo-Json -Compress) + "`n")
+    Text "$apk\version.json" (([ordered]@{ code = $code; name = $Version; arm64 = $parts[$big]; arm = $parts[$old] } | ConvertTo-Json -Compress) + "`n")
     Write-Host "Built and signed: $apk"
 
     Say '6 of 6  GitHub'
@@ -147,7 +148,7 @@ try {
     Git @asGh push --quiet origin HEAD:main
     Write-Host 'Uploading the APKs. This can take a few minutes.'
     $nf = Join-Path $env:TEMP 'zinema-notes.txt'; Text $nf $Notes
-    & gh release create "v$Version" "$apk\Zinema.apk" "$apk\Zinema-old-devices.apk" "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
+    & gh release create "v$Version" "$apk\$big" "$apk\$old" "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
     if ($LASTEXITCODE) { throw 'The release was not finished. Check the internet and run PUBLISH again; it takes the next version number.' }
     $got = ''; foreach ($i in 1..6) { Start-Sleep 3; try { $got = (New-Object Net.WebClient).DownloadString("https://github.com/$repo/releases/latest/download/version.json") } catch { }; if ($got -match "`"code`":$code,") { break } }
     if ($got -notmatch "`"code`":$code,") { throw "Uploaded, but GitHub does not show it as the newest yet. Look at https://github.com/$repo/releases" }

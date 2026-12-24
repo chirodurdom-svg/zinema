@@ -45,7 +45,7 @@ android {
 val pages = tasks.register<Sync>("pages") { from(rootProject.file("../public")); into(layout.buildDirectory.dir("pages/www")) }
 android.sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("pages").get().asFile)
 tasks.named("preBuild") { dependsOn(pages) }
-tasks.withType<Test> { testLogging.showStandardStreams = true; outputs.upToDateWhen { false } }
+tasks.withType<Test> { maxHeapSize = (findProperty("heap") ?: "1g").toString(); testLogging.showStandardStreams = true; outputs.upToDateWhen { false } }
 
 dependencies {
     implementation("androidx.core:core:1.13.1")

@@ -6,8 +6,8 @@ A home film site and Android app for the media servers of a local network (h5ai 
 
 Get the newest APK from [Releases](https://github.com/chirodurdom-svg/zinema/releases/latest):
 
-- `Zinema.apk` for phones and most TVs
-- `Zinema-old-devices.apk` when the first one does not install
+- `Zinema-<version>.apk` for phones and most TVs
+- `Zinema-<version>-old-devices.apk` when the first one does not install
 
 The app needs no computer. It talks to the media servers itself, plays every format as it is, downloads for watching without internet, and looks here for its own updates.
 

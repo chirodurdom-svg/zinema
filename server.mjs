@@ -49,7 +49,8 @@ async function handle(req, res) {
     return media.stream(res, f.url, info, { start: +q.get('t') || 0, audio: +q.get('a') || 0, sub: q.has('s') ? +q.get('s') : -1, hevc: q.get('hevc') === '1', force: q.get('x') === '1', sid: q.get('sid') });
   }
   if (a === 'app' || a === 'app-old') {   // the Android app, for installing on a phone in the house
-    const f = path.join(here, 'apk', a === 'app' ? 'Zinema.apk' : 'Zinema-old-devices.apk'); if (!fs.existsSync(f)) return fail(res, 404, 'The app has not been built yet.');
+    let f = ''; try { f = path.join(here, 'apk', path.basename(JSON.parse(fs.readFileSync(path.join(here, 'apk', 'version.json'), 'utf8'))[a === 'app' ? 'arm64' : 'arm'].file)); } catch {}
+    if (!f || !fs.existsSync(f)) return fail(res, 404, 'The app has not been built yet.');
     res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': fs.statSync(f).size, 'Content-Disposition': `attachment; filename="${path.basename(f)}"`, 'Cache-Control': 'no-store' });
     return void fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
   }

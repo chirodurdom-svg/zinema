@@ -41,7 +41,7 @@ class Updates(private val context: Context) {
             name = j.getString("name"); file = a.getString("file"); sum = a.getString("sha256"); size = a.getLong("size")
             if (!file.matches(Regex("[A-Za-z0-9.-]+\\.apk"))) throw IOException("bad name")
             state = if (target.length() == size && hash() == sum) "ready" else "available"
-        } catch (e: Exception) { error = "Could not reach GitHub. Is the internet on?"; state = "failed" }
+        } catch (e: Throwable) { error = "Could not reach GitHub. Is the internet on?"; state = "failed" }
     }
 
     private fun load() {
@@ -54,7 +54,7 @@ class Updates(private val context: Context) {
             } finally { c.disconnect() }
             if (hash() != sum) { target.delete(); throw IOException("damaged") }
             state = "ready"; install()
-        } catch (e: Exception) { error = "The download did not finish. Try again."; state = "failed" }
+        } catch (e: Throwable) { error = "The download did not finish. Try again."; state = "failed" }
     }
     private fun hash(): String { val d = MessageDigest.getInstance("SHA-256"); target.inputStream().use { i -> val b = ByteArray(65536); while (true) { val k = i.read(b); if (k < 0) break; d.update(b, 0, k) } }; return d.digest().joinToString("") { "%02x".format(it) } }
 
@@ -62,6 +62,6 @@ class Updates(private val context: Context) {
         try {
             val u = FileProvider.getUriForFile(context, context.packageName + ".files", target)
             context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(u, "application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (e: Exception) { error = "Android did not open the installer."; state = "failed" }
+        } catch (e: Throwable) { error = "Android did not open the installer."; state = "failed" }
     }
 }
