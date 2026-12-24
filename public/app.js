@@ -89,7 +89,7 @@ const pages = {
     const pick = (key, icon, title, text) => ['pick', key, icon, title, text, (PICKS[key].find((x) => x[0] === v[key]) || [0, v[key]])[1]];
     const block = (name, tone, rows, extra = '') => `<section class="sets ${tone}"><h2>${name}</h2><div>${rows.map(row).join('')}${extra}</div></section>`;
     let html;
-    if (tab === 'profile') html = `<section class="sets"><h2>Your avatar</h2><div class="who"><span class="face big">${face(v)}</span><input id="myname" maxlength="24" placeholder="Your name" aria-label="Your name" value="${esc(v.name)}"></div>
+    if (tab === 'profile') html = `<section class="sets"><h2>Your avatar</h2><div class="who"><span class="face big">${face(v)}</span><b class="myname ${v.name ? '' : 'none'}">${esc(v.name || 'Your name')}</b><button class="round" id="rename" aria-label="Change your name">${pic(ICONS.pencil)}</button></div>
         <div class="faces">${FACES.map((f, i) => `<button class="face ${v.avatar === String(i) ? 'on' : ''}" data-face="${i}" aria-label="Avatar ${i + 1}">${face({ avatar: String(i) })}</button>`).join('')}</div><div>${row(['do', 'photo', ICONS.photo, 'Change photo', 'Pick one from this phone. It stays on this phone.'])}</div></section>
         <section class="sets"><h2>Theme</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${v.theme === k ? 'on' : ''}"><i style="background:linear-gradient(135deg,${t[1]},${t[3]})"></i>${t[0]}</button>`).join('')}</div></section>`;
     else if (tab === 'player') html = block('Playback', 'a', [['switch', 'autonext', ICONS.next, 'Autoplay next episode', 'Starts the next episode when one ends'], ['switch', 'pip', ICONS.pip, 'Picture-in-Picture', 'Float the video when you leave the app'], ['switch', 'background', ICONS.sound, 'Background play', 'Keep the sound playing when you leave the app'],
@@ -111,7 +111,7 @@ const pages = {
           $('b', up).textContent = u.state === 'available' || u.state === 'ready' ? 'New version' : 'Check for updates'; let s = $('small', up); if (!s) { s = document.createElement('small'); $('.t', up).append(s); } s.textContent = words[0]; $('em', up).textContent = words[1]; };
         draw(); heroTimer = setInterval(draw, 700);
       }
-      if ($('#myname')) $('#myname').onchange = (e) => native.set('name', e.target.value.trim());
+      if ($('#rename')) $('#rename').onclick = () => rename(v.name, (n) => { native.set('name', n); dress(); again(); });
       main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); };
       main.onclick = (e) => {
         const f = e.target.closest('[data-face]'), t = e.target.closest('[data-theme]'), b = e.target.closest('[data-row-act]');
@@ -124,7 +124,7 @@ const pages = {
         native.act(key); if (key === 'update') return; if (key === 'sync') say('Looking for new uploads'); if (key === 'clearpictures') { say('Posters cleared'); again(); }
       };
     };
-    return `<div class="page"><header class="sethead"><a class="round" href="/" aria-label="Back">${pic('<path d="m14.500 6-6 6 6 6"/>'.replace('500', '5'))}</a><div><h1>Settings</h1><p>Make ${esc(status.name || 'Zinema')} yours</p></div></header><nav class="tabs four" aria-label="Settings">${Object.entries(tabs).map(([k, [t, i]]) => `<a href="/settings/${k}" data-swap class="${k === tab ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>${html}<p class="ver">${esc(status.name || 'Zinema')} ${esc(v.version)}</p></div>`;
+    return `<div class="page"><header class="sethead"><a class="round" href="/" aria-label="Back">${pic('<path d="m14.500 6-6 6 6 6"/>'.replace('500', '5'))}</a><div><h1>Settings</h1><p>Make ${brand()} yours</p></div></header><nav class="tabs four" aria-label="Settings">${Object.entries(tabs).map(([k, [t, i]]) => `<a href="/settings/${k}" data-swap class="${k === tab ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>${html}<p class="ver">${brand()} ${esc(v.version)}</p></div>`;
   },
   async g([name]) {
     const keys = group(name).map((c) => c.key), h = await get('/api/home');
@@ -168,7 +168,7 @@ const ICONS = { next: '<path d="M6 5v14l9-7zM18 5v14"/>', pip: '<rect x="3" y="5
   note: '<circle cx="8" cy="17" r="3"/><path d="M11 17V5l7-1v4"/>', ears: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', turn: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1 1M17 17l1 1M18 6l-1 1M7 17l-1 1"/>',
   swipe: '<path d="M4 9h15l-3-3M20 15H5l3 3"/>', finger: '<path d="M9 13V6a1.500 1.500 0 0 1 3 0v5l5 1c1 .300 2 1 2 3l-1 6h-7l-4-6z"/>'.replace(/(\.\d)00/g, '$1'), zoom: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', text: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h7"/>', size: '<path d="M3 7h10M8 7v11M14 12h7M17.500 12v6"/>'.replace('500', '5'), drop: '<path d="M12 3c4 5 6 7 6 10a6 6 0 0 1-12 0c0-3 2-5 6-10z"/>',
   updown: '<path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/>', reset: '<path d="M5 12a7 7 0 1 0 3-5.700M8 3v4h4"/>'.replace('700', '7'), folder: '<path d="M3 6h6l2 2h10v11H3z"/>', wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 13a8 8 0 0 1 12 0M9.500 16.500a4 4 0 0 1 5 0M12 20h.010"/>'.replace(/500/g, '5'), battery: '<rect x="7" y="5" width="10" height="16" rx="2"/><path d="M10 5V3h4v2M10 12h4M12 10v4"/>', lines: '<rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/><path d="M7 7.500h2M7 16.500h2"/>'.replace(/500/g, '5'),
-  get: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>', photo: '<path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3"/>', info: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.010"/>' };
+  pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', get: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>', photo: '<path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3"/>', info: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.010"/>' };
 const PICKS = {
   fit: [['0', 'Best fit'], ['1', 'Fit screen'], ['2', 'Fill'], ['3', '16:9'], ['4', 'Center']], speed: ['0.5', '0.75', '1', '1.25', '1.5', '2'].map((x) => [x, x + '×']), skip: ['5', '10', '15', '30'].map((x) => [x, x + ' sec']), holdspeed: ['1.5', '2', '3'].map((x) => [x, x + '×']),
   audio: [['', 'Auto'], ...['Hindi', 'English', 'Bengali', 'Tamil', 'Telugu', 'Malayalam', 'Kannada', 'Korean', 'Japanese', 'Chinese', 'Spanish', 'French', 'Turkish'].map((x) => [x, x])], audiosync: [-500, -250, -100, 0, 100, 250, 500].map((x) => [String(x), x ? `${Math.abs(x) / 1000} s ${x > 0 ? 'later' : 'earlier'}` : 'In sync']),
@@ -179,6 +179,8 @@ const PICKS = {
 const THEMES = { amber: ['Amber', '#f4b63f', '#1b1303', '#0c0f14', '#161b23', '#212834', '#2b3340'], red: ['Deep Red', '#f2656c', '#240507', '#140c0e', '#22161a', '#302026', '#3f2a31'], blue: ['Royal Blue', '#7f9dff', '#081235', '#0b0f1b', '#151b2c', '#1f2840', '#2b3653'], green: ['Emerald', '#3fc992', '#03190f', '#0a1310', '#14211c', '#1d2f28', '#294037'], graphite: ['Graphite', '#c9ced8', '#15181d', '#0f1012', '#1a1c20', '#26292e', '#34383f'] };
 const FACES = [['🦁', '#f7a12b', '#e4572e'], ['👑', '#2e86de', '#5f4bd8'], ['🦸', '#12a594', '#1b84d6'], ['🧕', '#3d5a80', '#1f7a6b'], ['👸', '#f39c4a', '#e0564f'], ['🐼', '#6c7a89', '#2f3b4a'], ['🦊', '#ff9f45', '#c44536'], ['🐯', '#ffc145', '#d9822b'], ['🤖', '#38b6c8', '#3056a8'], ['👻', '#8e7bef', '#4b3a9b'], ['🚀', '#3a6ea5', '#1b2a49'], ['⚽', '#39a86b', '#14573a']];
 const face = (v) => (v.avatar.startsWith('photo') ? `<img alt="" src="/avatar?v=${v.avatar}">` : (([e, a, b]) => `<i style="background:linear-gradient(135deg,${a},${b})">${e}</i>`)(FACES[+v.avatar] || FACES[0]));
+/** The name with its red Z, wherever it is written. */
+const brand = () => { const n = status.name || 'Zinema'; return `<span class="brand"><i>${esc(n[0])}</i>${esc(n.slice(1))}</span>`; };
 const gb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB');
 /** Colours and avatar, as chosen in Settings. */
 function dress() {
@@ -195,6 +197,40 @@ function sheet(title, options, now, done) {
   shutSheet = () => { shutSheet = null; d.remove(); from?.focus?.(); if (chosen !== undefined) done(chosen); };
   d.onclick = (e) => { const b = e.target.closest('button'); if (b) chosen = b.dataset.v; if (b || e.target === d) history.back(); };
 }
+/** Something on top of the page that the Back button closes. */
+function over(cls, html, from = document.activeElement) {
+  const d = document.createElement('div'); d.className = cls; d.innerHTML = html; let then;
+  history.pushState({ sheet: 1 }, ''); document.body.append(d);
+  shutSheet = () => { shutSheet = null; d.remove(); if (then) then(); else from?.focus?.(); };
+  return { d, close: (f) => { then = f; history.back(); } };
+}
+function rename(now, done) {
+  const o = over('sheet', `<form role="dialog" aria-modal="true" aria-label="Your name"><h2>Your name</h2><input maxlength="24" autocomplete="off" aria-label="Your name" value="${esc(now)}"><div class="go"><button class="btn" type="button">Cancel</button><button class="btn save">Save</button></div></form>`), i = $('input', o.d);
+  i.focus(); i.select(); o.d.onclick = (e) => { if (e.target === o.d || e.target.closest('[type=button]')) o.close(); };
+  $('form', o.d).onsubmit = (e) => { e.preventDefault(); const n = i.value.trim(); o.close(() => done(n)); };
+}
+/** Choosing the part of a photo: drag to move, two fingers or the slider to zoom. The phone cuts it out of the full picture. */
+function crop(stamp) {
+  const o = over('crop', `<div role="dialog" aria-modal="true" aria-label="Your photo"><h2>Move and zoom</h2><div class="hole"><img alt="" draggable="false" src="/pick?v=${stamp}"></div><label>${pic(ICONS.zoom)}<input type="range" min="1" max="5" step="0.01" value="1" aria-label="Zoom"></label><div class="go"><button class="btn" data-c="no">Cancel</button><button class="btn save" data-c="yes" disabled>Use photo</button></div></div>`);
+  const hole = $('.hole', o.d), img = $('img', o.d), bar = $('input', o.d), at = new Map(); let side = 1, base = 1, zoom = 1, x = 0, y = 0;   // x, y: the photo's corner inside the hole
+  const put = () => { const w = img.naturalWidth * base * zoom, h = img.naturalHeight * base * zoom; x = Math.min(0, Math.max(side - w, x)); y = Math.min(0, Math.max(side - h, y)); img.style.width = w + 'px'; img.style.transform = `translate(${x}px,${y}px)`; bar.value = zoom; };
+  const scale = (z, cx, cy) => { z = Math.max(1, Math.min(5, z)); x = cx - (cx - x) * z / zoom; y = cy - (cy - y) * z / zoom; zoom = z; put(); };
+  const fit = () => { const mx = (side / 2 - x) / (base * zoom), my = (side / 2 - y) / (base * zoom), first = side === 1; side = hole.clientWidth; base = side / Math.min(img.naturalWidth, img.naturalHeight); x = side / 2 - (first ? img.naturalWidth / 2 : mx) * base * zoom; y = side / 2 - (first ? img.naturalHeight / 2 : my) * base * zoom; put(); };
+  img.onload = () => { fit(); $('.save', o.d).disabled = false; }; img.onerror = () => o.close(() => say('This picture could not be opened'));
+  new ResizeObserver(() => { if (img.naturalWidth && hole.clientWidth) fit(); }).observe(hole);
+  bar.oninput = () => scale(+bar.value, side / 2, side / 2);
+  hole.onpointerdown = (e) => { hole.setPointerCapture?.(e.pointerId); at.set(e.pointerId, [e.clientX, e.clientY]); };
+  hole.onpointermove = (e) => {
+    const was = at.get(e.pointerId); if (!was) return; const now = [e.clientX, e.clientY], box = hole.getBoundingClientRect();
+    if (at.size === 1) { x += now[0] - was[0]; y += now[1] - was[1]; put(); }
+    else { const [, other] = [...at].find(([k]) => k !== e.pointerId), d = (p) => Math.hypot(p[0] - other[0], p[1] - other[1]) || 1, mid = [(now[0] + other[0]) / 2, (now[1] + other[1]) / 2]; x += (now[0] - was[0]) / 2; y += (now[1] - was[1]) / 2; scale(zoom * d(now) / d(was), mid[0] - box.left, mid[1] - box.top); }
+    at.set(e.pointerId, now);
+  };
+  hole.onpointerup = hole.onpointercancel = (e) => at.delete(e.pointerId);
+  hole.onwheel = (e) => { e.preventDefault(); const b = hole.getBoundingClientRect(); scale(zoom * (e.deltaY < 0 ? 1.1 : 0.91), e.clientX - b.left, e.clientY - b.top); };
+  o.d.onclick = (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c === 'no') o.close(); if (c === 'yes') { const k = base * zoom; native.crop(-x / k / img.naturalWidth, -y / k / img.naturalHeight, side / k / Math.min(img.naturalWidth, img.naturalHeight)); o.close(); } };
+}
+if (native) addEventListener('photopicked', () => { if (!shutSheet) crop(Date.now()); });
 const shelfTabs = (at) => `<nav class="tabs" aria-label="Your films">${[['/downloads', 'Downloads', TAB.Downloads], ['/history', 'History', TAB.clock], ['/mylist', 'Watchlist', TAB.heart]].map(([u, t, i]) => `<a href="${u}" class="${u === at ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>`;
 const empty = (icon, title, text) => `<div class="empty"><i>${icon}</i><h2>${title}</h2><p>${text}</p></div>`;
 const short = (f) => (f.ep != null ? 'episode ' + f.ep : '');

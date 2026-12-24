@@ -60,6 +60,9 @@ class PlayerActivity : Activity() {
         private const val RED = 0xFFF2303C.toInt()
         private const val PANEL = 0xF0141920.toInt()
         private const val DIM = 0xFFB4B9C3.toInt()
+        /** Loads the video engine while the title page is being read, so Play does not have to wait for it. */
+        fun warm() { if (!warmed) { warmed = true; thread(name = "warm", priority = Thread.MIN_PRIORITY) { try { LibVLC.loadLibraries() } catch (e: Throwable) { } } } }
+        @Volatile private var warmed = false
         /** Closing a stalled stream can take seconds, so it happens here, one after the other. */
         private val closer = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
@@ -171,7 +174,7 @@ class PlayerActivity : Activity() {
             // A file in a folder of the user's own is only reachable through an open handle.
             val m = if (c.uri.scheme == "content") Media(v, contentResolver.openFileDescriptor(c.uri, "r")!!.also { fd = it }.fileDescriptor) else Media(v, c.uri)
             m.setHWDecoderEnabled(true, false); if (behind) m.addOption(":no-video")
-            for (o in listOf(":network-caching=2500", ":file-caching=800", ":http-reconnect")) m.addOption(o)
+            for (o in listOf(":network-caching=1000", ":file-caching=300", ":http-reconnect", ":no-sub-autodetect-file", ":no-mkv-preload-local-dir")) m.addOption(o)
             if (time > 5000) m.addOption(":start-time=" + (time / 1000))
             p.media = m; m.release()
             @Suppress("DEPRECATION") sound.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)

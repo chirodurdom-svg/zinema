@@ -123,6 +123,7 @@ class MainActivity : Activity() {
         return when (p.firstOrNull()) {
             "api" -> later("application/json") { ByteArrayInputStream(api(p.getOrElse(1) { "" }, q).toByteArray()) }
             "avatar" -> later("image/jpeg") { avatar.inputStream() }
+            "pick" -> later("image/jpeg") { picked.inputStream() }
             "img", "frame" -> later("image/jpeg") {
                 app.ready.await(60, TimeUnit.SECONDS)
                 val t = app.library.state.byId[p.getOrElse(1) { "" }] ?: throw IOException("unknown title")
@@ -156,7 +157,7 @@ class MainActivity : Activity() {
                 "list" -> l.list(q("cat"), q("sub"), q("sort"), q("page").toIntOrNull() ?: 0)
                 "search" -> l.search(q("q"), q("cat"), (q("limit").toIntOrNull() ?: 60).coerceIn(1, 300))
                 "cards" -> l.cards(q("ids").split(','))
-                "item" -> l.item(q("id")) ?: throw IOException("This title is no longer on the server.")
+                "item" -> { PlayerActivity.warm(); l.item(q("id")) ?: throw IOException("This title is no longer on the server.") }
                 else -> "{}"
             }
         } catch (e: IOException) {
@@ -176,17 +177,30 @@ class MainActivity : Activity() {
         if (code == 12) { tell(); return }
         if (result != RESULT_OK || u == null) return
         if (code == 10) { if (!app.downloads.places.useFolder(u)) android.widget.Toast.makeText(this, "Android does not allow this folder. Pick or make another one.", android.widget.Toast.LENGTH_LONG).show(); tell() }
-        if (code == 11) kotlin.concurrent.thread { val ok = try { portrait(u); true } catch (e: Throwable) { false }; runOnUiThread { if (ok) { app.settings["avatar"] = "photo" + System.currentTimeMillis(); tell() } else android.widget.Toast.makeText(this, "This picture could not be opened.", android.widget.Toast.LENGTH_LONG).show() } }
+        if (code == 11) kotlin.concurrent.thread {
+            val ok = try { prepare(u); true } catch (e: Throwable) { false }
+            runOnUiThread { if (ok) web?.evaluateJavascript("dispatchEvent(new Event('photopicked'))", null) else android.widget.Toast.makeText(this, "This picture could not be opened.", android.widget.Toast.LENGTH_LONG).show() }
+        }
     }
 
-    /** Cuts the middle square out of a photo; it stays on the phone. */
-    private fun portrait(u: android.net.Uri) {
+    private val picked get() = File(cacheDir, "pick.jpg")
+    /** Turns the photo upright and makes it small enough to move around smoothly; the page then asks which part to use. */
+    private fun prepare(u: android.net.Uri) {
         val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }; contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, o) }
-        var s = 1; while (minOf(o.outWidth, o.outHeight) / (s * 2) >= 320) s *= 2
+        var s = 1; while (maxOf(o.outWidth, o.outHeight) / s > 2200) s *= 2
         val b = contentResolver.openInputStream(u)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = s }) }!!
         val turn = try { contentResolver.openInputStream(u)!!.use { android.media.ExifInterface(it).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, 1) } } catch (e: Exception) { 1 }
-        val side = minOf(b.width, b.height); val m = Matrix().apply { postScale(320f / side, 320f / side); postRotate(when (turn) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }) }
-        val out = Bitmap.createBitmap(b, (b.width - side) / 2, (b.height - side) / 2, side, side, m, true); avatar.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+        val angle = when (turn) { 3 -> 180f; 6 -> 90f; 8 -> 270f; else -> 0f }
+        val out = if (angle == 0f) b else Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(angle) }, true)
+        picked.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+    }
+    /** @param x,y corner as a share of width and height @param part side of the square as a share of the shorter side */
+    private fun cut(x: Double, y: Double, part: Double) {
+        val b = BitmapFactory.decodeFile(picked.path) ?: return
+        val side = (minOf(b.width, b.height) * part).toInt().coerceIn(1, minOf(b.width, b.height)); val l = (x * b.width).toInt().coerceIn(0, b.width - side); val t = (y * b.height).toInt().coerceIn(0, b.height - side)
+        val out = Bitmap.createBitmap(b, l, t, side, side, Matrix().apply { postScale(320f / side, 320f / side) }, true)
+        avatar.outputStream().use { out.compress(Bitmap.CompressFormat.JPEG, 90, it) }; picked.delete()
+        app.settings["avatar"] = "photo" + System.currentTimeMillis()
     }
 
     private fun screenOff() = (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
@@ -196,6 +210,7 @@ class MainActivity : Activity() {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
             return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
+        @JavascriptInterface fun crop(x: Double, y: Double, part: Double) { kotlin.concurrent.thread { try { cut(x, y, part) } catch (e: Throwable) { }; runOnUiThread { tell() } } }
         @JavascriptInterface fun update(): String = app.updates.json()
         @JavascriptInterface fun set(key: String, value: String) { app.settings[key] = value; if (key == "theme") runOnUiThread { paint() } }
         @JavascriptInterface fun act(what: String) { when (what) {

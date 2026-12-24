@@ -220,7 +220,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     private fun shelf(id: String, cat: Category, host: String, root: String, scan: String, print: String, all: Boolean) {
         val old = state.shelves[id]; val now = System.currentTimeMillis()
         // Folder dates do not show a new episode inside an old season, so series are read again more often.
-        val age = if (cat.depth > 0) DAY / 2 else DAY
+        val age = if (cat.depth > 0) DAY / 6 else DAY
         if (old != null && !all && old.print == print && now - old.full < age) return
         val files = Net.tree(host, scan)
         val titles = Parse.build(cat, host, root, files)
