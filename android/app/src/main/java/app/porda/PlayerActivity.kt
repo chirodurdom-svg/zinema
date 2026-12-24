@@ -89,6 +89,8 @@ class PlayerActivity : Activity() {
     private var behind = false; private var floated = false      // sound only, screen away; was in the small window
     private var held = false; private var swipe = -1L; private var pinch = 1f; private var fd: android.os.ParcelFileDescriptor? = null
     private var audioDelay = 0L
+    private var muted = false
+    private lateinit var muteButton: ImageButton
     private lateinit var backButton: TextView
     private lateinit var forwardButton: TextView
 
@@ -206,7 +208,7 @@ class PlayerActivity : Activity() {
     private fun event(p: MediaPlayer, e: MediaPlayer.Event) {
         when (e.type) {
             MediaPlayer.Event.Buffering -> spinner.visibility = if (e.buffering < 100f && wantPlay) View.VISIBLE else View.GONE
-            MediaPlayer.Event.Playing -> { showPlaying(); if (!slaves) { slaves = true; clips.getOrNull(at)?.subs?.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) } }; soonTracks(); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
+            MediaPlayer.Event.Playing -> { showPlaying(); if (!slaves) { slaves = true; clips.getOrNull(at)?.subs?.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) } }; soonTracks(); if (muted) p.volume = 0; if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
             MediaPlayer.Event.LengthChanged -> if (e.lengthChanged > 0) length = e.lengthChanged
@@ -258,6 +260,8 @@ class PlayerActivity : Activity() {
         target = t; targetAt = System.currentTimeMillis(); time = t; p.setTime(t, true); paint(); wake()
     }
     private fun lock(on: Boolean) { locked = on; panel = ""; menuBox.visibility = View.GONE; if (on) hint("Controls locked"); wake() }
+    /** Only this film goes silent; the volume of the phone stays as it is. */
+    private fun mute(on: Boolean) { muted = on; player?.volume = if (on) 0 else 100; muteButton.setImageResource(if (on) R.drawable.muted else R.drawable.speaker); muteButton.contentDescription = if (on) "Sound on" else "Mute"; hint(if (on) "Muted" else "Sound on") }
     private fun resize(to: Int) { fit = to; player?.videoScale = FITS[to].first; set["fit"] = to.toString(); hint(FITS[to].second) }
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < 26) return
@@ -292,10 +296,10 @@ class PlayerActivity : Activity() {
 
         val mid = row()
         val step = set.int("skip")
-        backButton = button("−$step") { jump(-skip) }.apply { contentDescription = "Back $step seconds"; textSize = 20f }; mid.addView(backButton)
+        backButton = button("−$step") { jump(-skip) }.apply { contentDescription = "Back $step seconds"; textSize = 20f }; if (set.on("bskip")) mid.addView(backButton)
         playButton = icon(R.drawable.pause, "Play or pause", 72) { toggle() }
         mid.addView(playButton, LinearLayout.LayoutParams(dp(72), dp(72)).apply { leftMargin = dp(36); rightMargin = dp(36) })
-        forwardButton = button("+$step") { jump(skip) }.apply { contentDescription = "Forward $step seconds"; textSize = 20f }; mid.addView(forwardButton); controls.addView(mid, at(-2, -2, Gravity.CENTER))
+        forwardButton = button("+$step") { jump(skip) }.apply { contentDescription = "Forward $step seconds"; textSize = 20f }; if (set.on("bskip")) mid.addView(forwardButton); controls.addView(mid, at(-2, -2, Gravity.CENTER))
 
         val low = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), dp(10)) }
         val line = row(); now = text("0:00", 13f); total = text("0:00", 13f, DIM)
@@ -307,10 +311,14 @@ class PlayerActivity : Activity() {
         })
         line.addView(now); line.addView(bar, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(total); low.addView(line)
         val tools = row()
-        if (!app.isTv) tools.addView(icon(R.drawable.lock, "Lock the controls") { lock(true) })
+        if (!app.isTv && set.on("block")) tools.addView(icon(R.drawable.lock, "Lock the controls") { lock(true) })
+        muteButton = icon(R.drawable.speaker, "Mute") { mute(!muted) }; if (set.on("bmute")) tools.addView(muteButton)
         tools.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        tools.addView(icon(R.drawable.sound, "Audio language") { open("audio") }); tools.addView(icon(R.drawable.subs, "Subtitles") { open("subs") }); tools.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) }); tools.addView(icon(R.drawable.gear, "Speed and screen size") { open("more") })
-        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv) tools.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
+        if (set.on("baudio")) tools.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
+        if (set.on("bsubs")) tools.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
+        if (set.on("bfit")) tools.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
+        if (set.on("bmore")) tools.addView(icon(R.drawable.gear, "Speed and screen size") { open("more") })
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) tools.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
         nextButton = icon(R.drawable.next, "Next episode") { if (nextClip() != null) { save(); at++; begin(app.store.position(clips[at].id) * 1000L) } }; tools.addView(nextButton)
         low.addView(tools); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
@@ -356,7 +364,7 @@ class PlayerActivity : Activity() {
                 }
                 val v = (from + moved * 1.3f).coerceIn(0f, 1f)
                 if (kind == 1) { window.attributes = window.attributes.apply { screenBrightness = max(0.01f, v) }; hint("Brightness ${(v * 100).toInt()}%") }
-                else if (kind == 2) { try { sound.setStreamVolume(AudioManager.STREAM_MUSIC, (v * sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + 0.5f).toInt(), 0) } catch (e: SecurityException) { }; hint("Volume ${(v * 100).toInt()}%") }
+                else if (kind == 2) { if (muted && moved > 0) mute(false); try { sound.setStreamVolume(AudioManager.STREAM_MUSIC, (v * sound.getStreamMaxVolume(AudioManager.STREAM_MUSIC) + 0.5f).toInt(), 0) } catch (e: SecurityException) { }; hint("Volume ${(v * 100).toInt()}%") }
                 return true
             }
         })
