@@ -204,6 +204,12 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     // ---- sync
     private fun print(l: List<Remote>): String { val b = StringBuilder(); for (x in l) b.append(x.href).append(x.time); return hash(b.toString()) }
 
+    /** The state of a section. Folders that changed in the last two days are looked into as well: a film's folder is often made first and the video copied into it later, which the folder above does not show. */
+    private fun look(host: String, l: List<Remote>): String {
+        val now = System.currentTimeMillis()
+        return print(l + l.filter { it.href.endsWith("/") && it.time > now - 2 * DAY }.sortedByDescending { it.time }.take(12).flatMap { Net.folder(host, it.href) })
+    }
+
     /** Asks each folder whether something changed and reads only the changed ones; once a day, or when [all], everything. */
     fun sync(all: Boolean = false): Boolean {
         synchronized(this) { if (syncing) return false; syncing = true }
@@ -230,9 +236,9 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     private fun category(host: String, root: String, all: Boolean) {
         val cat = Parse.category(Parse.decode(root.trimEnd('/').substringAfterLast('/')))
         val top = Net.folder(host, root)
-        if (cat.depth < 2) { shelf(cat.key, cat, host, root, root, print(top), all); return }
+        if (cat.depth < 2) { shelf(cat.key, cat, host, root, root, look(host, top), all); return }
         val kids = top.filter { it.href.endsWith("/") }
-        for (k in kids) shelf(cat.key + "~" + hash(k.href), cat, host, root, k.href, print(Net.folder(host, k.href)), all)
+        for (k in kids) shelf(cat.key + "~" + hash(k.href), cat, host, root, k.href, look(host, Net.folder(host, k.href)), all)
         if (kids.isNotEmpty()) {   // letter folders that were renamed or removed
             val now = kids.map { cat.key + "~" + hash(it.href) }.toSet()
             val gone = state.shelves.values.filter { it.cat.key == cat.key && it.id !in now }

@@ -30,7 +30,7 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 - Audio language, subtitles, subtitle size, colour, position, background and timing, audio sync, speed
 - Screen sizes: Best fit, Fit screen, Fill, 16:9, Center
 - Lock, mute, next episode, episode list, sleep timer, Picture-in-Picture, background play
-- Night mode for sound, volume above 100%, your own subtitle files, pictures on the seek bar
+- Clean voice (voices up, music down), volume above 100%, your own subtitle files, pictures on the seek bar
 - Goes on where you stopped
 
 | Shortcut | What it does |

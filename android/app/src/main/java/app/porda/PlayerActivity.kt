@@ -48,6 +48,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 
 /** The video player. libVLC plays every file as it is on the server, so nothing has to be converted. */
 class PlayerActivity : Activity() {
@@ -334,13 +335,17 @@ class PlayerActivity : Activity() {
 
     // ---- the picture on screen
     private fun box(color: Int, radius: Int = 8) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
-    private fun touch(): RippleDrawable { val f = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(0x55FFFFFF)); addState(intArrayOf(), box(0)) }; return RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), f, box(Color.WHITE)) }
+    private fun touch(): RippleDrawable { val f = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(0x55FFFFFF, 24)); addState(intArrayOf(), box(0, 24)) }; return RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), f, box(Color.WHITE, 24)) }
     private fun icon(id: Int, name: String, size: Int = 48, act: () -> Unit) = ImageButton(this).apply {
         setImageResource(id); contentDescription = name; background = touch(); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; val p = dp(if (size > 60) 10 else 11); setPadding(p, p, p, p)
         layoutParams = LinearLayout.LayoutParams(dp(size), dp(size)); setOnClickListener { act(); wake() }
     }
     private fun text(s: String, sp: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply { text = s; textSize = sp; setTextColor(color); if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private fun button(s: String, act: () -> Unit) = text(s, 16f, bold = true).apply { background = touch(); gravity = Gravity.CENTER; setPadding(dp(16), dp(12), dp(16), dp(12)); isFocusable = true; isClickable = true; setOnClickListener { act(); wake() } }
+    /** Looks like glass: a light tint with a bright rim. Real blur is not possible over a film. */
+    private fun glass(color: Int = 0x33161B24, radius: Int = 26) = box(color, radius).apply { setStroke(max(1, dp(1)), 0x38FFFFFF) }
+    /** Buttons that belong together, in one pill. */
+    private fun pill() = row().apply { background = glass(0x59161B24); setPadding(dp(4), 0, dp(4), 0) }
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private fun at(w: Int, h: Int, g: Int) = FrameLayout.LayoutParams(w, h, g)
 
@@ -351,18 +356,19 @@ class PlayerActivity : Activity() {
         val catcher = View(this).apply { isFocusable = false }; root.addView(catcher, at(-1, -1, Gravity.CENTER))
 
         controls = FrameLayout(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB8000000.toInt(), 0x30000000, 0xCC000000.toInt())) }
-        val top = row().apply { setPadding(dp(12), dp(10), dp(20), 0) }
-        top.addView(icon(R.drawable.back, "Back") { finish() })
-        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, 0, 0) }
+        val top = row().apply { setPadding(dp(16), dp(12), dp(16), 0) }
+        top.addView(pill().apply { setPadding(0, 0, 0, 0); addView(icon(R.drawable.back, "Back") { finish() }) }); val extra = pill()
+        val names = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(12), 0) }
         heading = text("", 18f, bold = true).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }; subheading = text("", 13f, DIM).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         names.addView(heading); names.addView(subheading); top.addView(names, LinearLayout.LayoutParams(0, -2, 1f))
         // Along the top: what the film sounds and reads like.
-        if (set.on("baudio")) top.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
-        if (set.on("bsubs")) top.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
-        if (set.on("bsleep")) top.addView(icon(R.drawable.moon, "Sleep timer") { open("sleep") })
-        listButton = icon(R.drawable.episodes, "Episodes") { open("eps") }; top.addView(listButton)
-        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) top.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
-        if (set.on("bmore")) top.addView(icon(R.drawable.dots, "Speed, night mode and audio sync") { open("more") })
+        if (set.on("baudio")) extra.addView(icon(R.drawable.sound, "Audio language") { open("audio") })
+        if (set.on("bsubs")) extra.addView(icon(R.drawable.subs, "Subtitles") { open("subs") })
+        if (set.on("bsleep")) extra.addView(icon(R.drawable.moon, "Sleep timer") { open("sleep") })
+        listButton = icon(R.drawable.episodes, "Episodes") { open("eps") }; extra.addView(listButton)
+        if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) extra.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
+        if (set.on("bmore")) extra.addView(icon(R.drawable.dots, "Speed, Clean voice and audio sync") { open("more") })
+        if (extra.childCount > 0) top.addView(extra)
         controls.addView(top, at(-1, -2, Gravity.TOP))
 
         val low = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), dp(10)) }
@@ -375,27 +381,28 @@ class PlayerActivity : Activity() {
         })
         line.addView(now); line.addView(bar, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(total); low.addView(line)
         // Along the bottom: lock and mute, the film itself in the middle, the screen size.
-        val tools = FrameLayout(this); val left = row(); val mid = row(); val right = row()
+        val tools = FrameLayout(this); val left = pill(); val mid = row(); val right = pill()
         if (!app.isTv && set.on("block")) left.addView(icon(R.drawable.lock_open, "Lock the controls") { lock(true) })
         muteButton = icon(R.drawable.speaker, "Mute") { mute(!muted) }; if (set.on("bmute")) left.addView(muteButton)
         val step = set.int("skip")
         prevButton = icon(R.drawable.prev, "Previous episode", 52) { go(-1) }; mid.addView(prevButton)
         backButton = button("−$step") { jump(-skip) }.apply { contentDescription = "Back $step seconds"; textSize = 17f }; if (set.on("bskip")) mid.addView(backButton)
-        playButton = icon(R.drawable.pause, "Play or pause", 64) { toggle() }; mid.addView(playButton, LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(14); rightMargin = dp(14) })
+        playButton = icon(R.drawable.pause, "Play or pause", 64) { toggle() }; playButton.background = RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), glass(0x80FFFFFF.toInt(), 32)); addState(intArrayOf(), glass(0x40FFFFFF, 32)) }, box(Color.WHITE, 32)); mid.addView(playButton, LinearLayout.LayoutParams(dp(64), dp(64)).apply { leftMargin = dp(14); rightMargin = dp(14) })
         forwardButton = button("+$step") { jump(skip) }.apply { contentDescription = "Forward $step seconds"; textSize = 17f }; if (set.on("bskip")) mid.addView(forwardButton)
         nextButton = icon(R.drawable.next, "Next episode", 52) { go(1) }; mid.addView(nextButton)
         if (set.on("bfit")) right.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
+        for (x in listOf(left, right)) if (x.childCount == 0) x.visibility = View.GONE
         tools.addView(left, at(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL)); tools.addView(mid, at(-2, -2, Gravity.CENTER)); tools.addView(right, at(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
         low.addView(tools, LinearLayout.LayoutParams(-1, -2)); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
-        picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = box(PANEL, 6); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124) })
+        picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = glass(PANEL, 12); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124) })
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(LINE); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
-        hint = text("", 17f, bold = true).apply { background = box(PANEL); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(56) })
-        unlock = button("Unlock") { lock(false) }.apply { background = box(PANEL); visibility = View.GONE; setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0); compoundDrawablePadding = dp(10); compoundDrawableTintList = ColorStateList.valueOf(LINE) }
+        hint = text("", 17f, bold = true).apply { background = glass(0xCC161B24.toInt(), 24); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(56) })
+        unlock = button("Unlock") { lock(false) }.apply { background = glass(0xCC161B24.toInt(), 24); visibility = View.GONE; setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0); compoundDrawablePadding = dp(10); compoundDrawableTintList = ColorStateList.valueOf(LINE) }
         root.addView(unlock, at(-2, -2, Gravity.BOTTOM or Gravity.START).apply { leftMargin = dp(20); bottomMargin = dp(16) })
 
         menu = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(12)) }
-        menuBox = ScrollView(this).apply { background = box(PANEL, 0); addView(menu); visibility = View.GONE; isClickable = true }; root.addView(menuBox, at(dp(320), -1, Gravity.END))
+        menuBox = ScrollView(this).apply { background = glass(0xEB161B24.toInt(), 26); clipToOutline = true; isVerticalScrollBarEnabled = false; addView(menu); visibility = View.GONE; isClickable = true }; root.addView(menuBox, at(dp(336), -1, Gravity.END).apply { setMargins(dp(12), dp(12), dp(12), dp(12)) })
         trouble = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(0xE6000000.toInt()); visibility = View.GONE; isClickable = true; setPadding(dp(40), 0, dp(40), 0) }
         troubleText = text("", 17f).apply { gravity = Gravity.CENTER; setPadding(0, 0, 0, dp(16)) }; trouble.addView(troubleText)
         trouble.addView(button("Try again") { tries = 0; if (clips.isEmpty()) load(intent.getStringExtra("file") ?: "", -1) else begin(time) }, LinearLayout.LayoutParams(-2, -2)); trouble.addView(button("Go back") { finish() }, LinearLayout.LayoutParams(-2, -2))
@@ -480,7 +487,41 @@ class PlayerActivity : Activity() {
     private fun hide() { shown = false; controls.visibility = View.GONE; unlock.visibility = View.GONE; fullScreen() }
 
     private fun closeMenu() { val was = panel; panel = ""; menuBox.visibility = View.GONE; if (was.isNotEmpty()) wake() }
-    private fun open(what: String) { if (panel == what) { closeMenu(); return }; panel = what; menuBox.visibility = View.VISIBLE; menuBox.scrollTo(0, 0); drawMenu(); if (!root.isInTouchMode) (0 until menu.childCount).map { menu.getChildAt(it) }.firstOrNull { it.isSelected || it.isFocusable }?.requestFocus() }
+    private fun open(what: String) { if (panel == what) { closeMenu(); return }; panel = what; menuBox.visibility = View.VISIBLE; menuBox.scrollTo(0, 0); drawMenu(); if (!root.isInTouchMode) (0 until menu.childCount).map { menu.getChildAt(it) }.firstOrNull { it.isSelected || it.isFocusable }?.requestFocus() ?: menu.requestFocus(View.FOCUS_DOWN); if (what == "eps") menuBox.post { menu.findViewWithTag<View>("now")?.let { v -> menuBox.scrollTo(0, max(0, (v.parent as View).top - dp(60))) } } }
+    /** Like on YouTube: a bar, a small step on each side, and the usual speeds below. */
+    private fun speedBar() {
+        val label = text("", 22f, bold = true).apply { gravity = Gravity.CENTER; setPadding(0, dp(12), 0, 0) }; val chips = ArrayList<Pair<Float, TextView>>()
+        fun name(x: Float) = "%.2f".format(java.util.Locale.US, x).trimEnd('0').trimEnd('.') + "×"
+        val slide = SeekBar(this).apply { max = 35; progressTintList = ColorStateList.valueOf(LINE); thumbTintList = ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF); contentDescription = "Speed"; setPadding(dp(16), dp(14), dp(16), dp(14)); keyProgressIncrement = 1 }
+        fun use(x: Float, move: Boolean = true) {
+            speed = ((x * 20).roundToInt() / 20f).coerceIn(0.25f, 2f); player?.rate = speed; label.text = name(speed); slide.contentDescription = "Speed ${name(speed)}"; if (move) slide.progress = (speed * 20).roundToInt() - 5
+            for ((v, t) in chips) { val on = abs(v - speed) < 0.01f; t.background = chip(on); t.setTextColor(if (on) 0xFF0C0F14.toInt() else Color.WHITE) }
+        }
+        slide.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (user) use((v + 5) / 20f, false) }; override fun onStartTrackingTouch(b: SeekBar) { b.parent.requestDisallowInterceptTouchEvent(true) }; override fun onStopTrackingTouch(b: SeekBar) { } })
+        fun step(s: String, by: Float, d: String) = text(s, 22f, bold = true).apply { gravity = Gravity.CENTER; background = touch(); isClickable = true; isFocusable = true; contentDescription = d; setOnClickListener { use(speed + by) } }
+        menu.addView(label); menu.addView(row().apply { addView(step("−", -0.05f, "Slower"), LinearLayout.LayoutParams(dp(48), dp(48))); addView(slide, LinearLayout.LayoutParams(0, -2, 1f)); addView(step("+", 0.05f, "Faster"), LinearLayout.LayoutParams(dp(48), dp(48))) }, LinearLayout.LayoutParams(-1, -2))
+        val line = row().apply { setPadding(dp(4), 0, dp(4), dp(10)) }
+        for (v in listOf(0.5f, 1f, 1.25f, 1.5f, 2f)) line.addView(text(if (v == 1f) "1×" else name(v), 13f, bold = true).apply { gravity = Gravity.CENTER; isClickable = true; isFocusable = true; setOnClickListener { use(v) }; chips.add(Pair(v, this)) }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        menu.addView(line, LinearLayout.LayoutParams(-1, -2)); slide.progress = (speed.coerceIn(0.25f, 2f) * 20).roundToInt() - 5; label.text = name(speed); for ((v, t) in chips) { val on = abs(v - speed) < 0.01f; t.background = chip(on); t.setTextColor(if (on) 0xFF0C0F14.toInt() else Color.WHITE) }
+    }
+    private fun chip(on: Boolean, radius: Int = 19) = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(if (on) Color.WHITE else 0x40FFFFFF, radius).apply { setStroke(dp(2), LINE) }); addState(intArrayOf(), if (on) box(Color.WHITE, radius) else glass(0x1FFFFFFF, radius)) }
+    /** One box for each episode, two beside each other when the names are short. */
+    private fun episodeBoxes() {
+        val cut = Regex("^(Season \\S+) (Episode .+)$"); fun short(c: Clip) = cut.find(c.label)?.groupValues?.get(2) ?: c.label.ifEmpty { c.name }
+        var i = 0
+        while (i < clips.size) {
+            val g = clips[i].group; var end = i; while (end < clips.size && clips[end].group == g) end++
+            if (g.isNotEmpty()) menu.addView(text(g, 14f, DIM).apply { setPadding(dp(12), dp(14), dp(12), dp(6)) })
+            val wide = (i until end).any { short(clips[it]).length > 16 }; val per = if (wide) 1 else 2
+            for (from in i until end step per) menu.addView(row().apply {
+                for (n in from until from + per) addView(if (n >= end) View(this@PlayerActivity) else text(short(clips[n]), 15f, if (n == at) 0xFF0C0F14.toInt() else Color.WHITE, true).apply {
+                    background = chip(n == at, 14); gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(10), dp(12), dp(10)); minHeight = dp(54); maxLines = 3; isClickable = true; isFocusable = true; if (n == at) { tag = "now"; isSelected = true }
+                    setOnClickListener { val by = n - at; if (by != 0) { closeMenu(); go(by) } else closeMenu() }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+            }, LinearLayout.LayoutParams(-1, -2))
+            i = end
+        }
+    }
     private fun drawMenu() {
         val p = player; val focus = menu.focusedChild?.let { menu.indexOfChild(it) } ?: -1; menu.removeAllViews()
         fun head(s: String) = menu.addView(text(s, 14f, DIM).apply { setPadding(dp(16), dp(14), dp(12), dp(4)) })
@@ -498,22 +539,17 @@ class PlayerActivity : Activity() {
                 head("Timing: " + if (delay == 0L) "as in the file" else "%.1f s %s".format(abs(delay) / 1e6, if (delay > 0) "later" else "earlier"))
                 pick("Show 0.5 s earlier", false) { delay -= 500_000; p?.setSpuDelay(delay) }; pick("Show 0.5 s later", false) { delay += 500_000; p?.setSpuDelay(delay) }
             }
-            "eps" -> {
-                var group = ""; clips.forEachIndexed { i, c ->
-                    if (c.group != group) { group = c.group; if (group.isNotEmpty()) head(group) }
-                    pick(c.label.ifEmpty { c.name }, i == at) { if (i != at) { closeMenu(); go(i - at) } }
-                }
-            }
+            "eps" -> episodeBoxes()
             "sleep" -> {
                 val left = ((sleepAt - System.currentTimeMillis()) / 60_000 + 1).toInt(); head("Sleep timer" + if (sleepAt > 0) ": $left min left" else "")
                 pick("Off", sleepAt == 0L && !sleepAtEnd) { sleepIn(0) }; for (m in listOf(15, 30, 60)) pick("In $m minutes", false) { sleepIn(m); hint("Stops in $m minutes") }
                 pick(if (nextClip() != null) "At the end of this episode" else "At the end of this video", sleepAtEnd) { sleepIn(0); sleepAtEnd = true; hint("Stops at the end") }
             }
             "more" -> {
-                head("Sound"); pick("Night mode: voices up, music and effects down", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }
+                head("Speed"); speedBar()
+                head("Sound"); pick("Clean voice", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }
-                head("Speed"); for (x in listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)) pick(if (x == 1f) "Normal" else x.toString().removeSuffix(".0") + "×", speed == x) { speed = x; p?.rate = x }
             }
         }
         if (focus >= 0) menu.getChildAt(min(focus, menu.childCount - 1))?.requestFocus()

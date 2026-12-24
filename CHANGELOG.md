@@ -1,5 +1,24 @@
 # Changes
 
+## 2.4
+**The biggest change of look so far.** Zinema is now made of glass, over the colours of the film you are looking at.
+
+**New look**
+- Glass bars and menus float over the page. The bar at the bottom has a marker that glides to the section you open.
+- Home opens with big posters to swipe through, and the whole page takes the colours of the one in the middle.
+- Every film has a new page: large artwork, a ring with its rating, and clear buttons for Play, Watchlist, Watched and Download.
+- Episodes are separate boxes, on the page of a series and in the player.
+- The player has round glass controls and menus.
+- "See all" stands out, and also waits at the end of each row.
+- Slow phone? Settings, App, Glass effect, Light turns the blur off. Auto decides by itself.
+
+**Player**
+- Speed has a bar to slide, from 0.25× to 2×, with small steps on each side.
+- Night mode for sound is now called Clean voice.
+
+**Library**
+- A film whose video reached the server after its folder shows up at the next look instead of a day later.
+
 ## 2.3
 - Smoother: buttons, pages, menus and messages move softly, and long lists scroll without hitches.
 - Going back from a film returns to the exact place in the list.

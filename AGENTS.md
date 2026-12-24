@@ -23,6 +23,7 @@ Publish only when the owner asked for it. Do not make releases by hand: phones n
 - `android/app/src/main/assets/library/` is a starting list of titles and stays out of git. Without it the app still works, but its first start takes longer.
 - `android/app/src/main/assets/intro.m4a` is the tune of the opening. Its licence allows it in the app, not as a file to pass on, so it stays out of git. Without it the opening is silent.
 - The owner wants plain screens: few colours, short words, no explaining of what is obvious.
+- `public/glass.css` is the look of the Android app only; the website uses `style.css` alone. Blur belongs on things that stay in place (bars, sheets), never on what scrolls.
 - Long lists are made of `.block` grids of twelve cards with `content-visibility`, so only what is near the screen costs time. The column counts in `style.css` must divide twelve.
 - The media servers answer with an empty page when a request has no User-Agent.
 - The owner wants the app light, smooth and simple, with a blue seek bar in the player and a blue light in the bottom bar.

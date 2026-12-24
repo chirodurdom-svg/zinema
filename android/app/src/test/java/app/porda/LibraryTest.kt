@@ -6,7 +6,7 @@ import java.io.File
 
 /** Runs the app's library against the real media servers and against the website's own list. */
 class LibraryTest {
-    private val snapshot = File("src/main/assets/library")
+    private val shipped = File("src/main/assets/library"); private val snapshot = File("build/library")   // made aside and copied when it is whole: other tests read the shipped one meanwhile
 
     @Test fun syncAndCompare() {
         val lib = Library(snapshot); var t = System.currentTimeMillis()
@@ -15,6 +15,7 @@ class LibraryTest {
         t = System.currentTimeMillis(); lib.sync(); println("second sync ${System.currentTimeMillis() - t} ms, new ${lib.fresh}")
         val again = Library(snapshot); t = System.currentTimeMillis(); again.load(); println("load ${System.currentTimeMillis() - t} ms, ${snapshot.listFiles()!!.sumOf { it.length() } / 1000} kB")
         assertEquals(lib.state.titles.size, again.state.titles.size)
+        val now = snapshot.listFiles()!!; now.forEach { f -> val t = File(shipped, f.name + ".tmp"); f.copyTo(t, true); File(shipped, f.name).let { o -> if (!t.renameTo(o)) { o.delete(); t.renameTo(o) } } }; shipped.listFiles()!!.filter { o -> now.none { it.name == o.name } }.forEach { it.delete() }
         // id  title  year  end  show  sub  res  cam  audio  poster  n : written by the website's code
         val site = File("build/site.tsv").readLines().map { it.split('\t') }.associateBy { it[0] }
         var missing = 0; var differ = 0
@@ -37,6 +38,21 @@ class LibraryTest {
         assertThrows(java.io.IOException::class.java) { Json.remotes("<html>".reader()) }
         assertThrows(java.io.IOException::class.java) { Json.remotes("{\"search\":[{\"href\":\"/a\"".reader()) }
         assertEquals("/é\"b", Json.remotes("{\"search\":[{\"href\":\"\\/\\u00e9\\\"b\",\"time\":5,\"size\":null}]}".reader())[0].href)
+    }
+
+    /** A folder is made first and its video arrives later: only the date of the film's own folder changes then. */
+    @Test fun videoThatArrivesLater() {
+        val s = java.net.ServerSocket(0); val now = System.currentTimeMillis(); val y = "/M/Hindi%20Movies/%282026%29/"; var late = false
+        fun e(href: String, time: Long) = "{\"href\":\"$href\",\"time\":$time,\"size\":900000000}"
+        kotlin.concurrent.thread(isDaemon = true) { try { while (true) s.accept().use { c ->
+            val i = c.getInputStream(); val head = StringBuilder(); while (!head.endsWith("\r\n\r\n")) head.append(i.read().toChar()); val n = Regex("(?i)content-length: (\\d+)").find(head)!!.groupValues[1].toInt(); val q = String(ByteArray(n) { i.read().toByte() })
+            val files = listOf(e(y + "Old%20Film%20%282026%29%20720p/a.mkv", now - 90_000_000)) + if (late) listOf(e(y + "New%20Film%20%282026%29%20720p/b.mkv", now)) else emptyList()
+            val l = when { "search" in q -> files; "%282026%29" in q -> listOf(e(y + "Old%20Film%20%282026%29%20720p/", now - 90_000_000), e(y + "New%20Film%20%282026%29%20720p/", if (late) now else now - 600_000)); "Hindi" in q -> listOf(e(y, now - 600_000)); else -> listOf(e("/M/Hindi%20Movies/", now - 600_000)) }
+            val b = "{\"items\":[${l.joinToString(",")}]}"; c.getOutputStream().write("HTTP/1.1 200 OK\r\nContent-Length: ${b.length}\r\nConnection: close\r\n\r\n$b".toByteArray()) } } catch (x: java.io.IOException) { } }
+        val d = File("build/tmp-late"); d.deleteRecursively(); val lib = Library(d, listOf(Server("127.0.0.1:${s.localPort}", "/M/")))
+        lib.sync(); assertEquals("", lib.error); assertEquals(listOf("Old Film"), lib.state.titles.map { it.title }); assertFalse("nothing new", lib.sync())
+        late = true; assertTrue("the video has arrived", lib.sync()); assertEquals(setOf("Old Film", "New Film"), lib.state.byCat["hindi"]!!.map { it.title }.toSet()); assertEquals(1, lib.fresh)
+        val l = lib.list("hindi", "", "recent", 0); assertTrue("first in the list", l.indexOf("New Film") in 0 until l.indexOf("Old Film")); s.close()
     }
 
     @Test fun serverDownKeepsList() {
