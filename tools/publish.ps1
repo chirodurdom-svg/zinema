@@ -147,7 +147,10 @@ try {
     if ((& git.exe -C $root remote) -contains 'origin') { Git remote set-url origin $url } else { Git remote add origin $url }
     Git @asGh push --quiet origin HEAD:main
     Write-Host 'Uploading the APKs. This can take a few minutes.'
-    $nf = Join-Path $env:TEMP 'zinema-notes.txt'; Text $nf $Notes
+    $nf = Join-Path $env:TEMP 'zinema-notes.txt'; $story = $Notes; $cl = Join-Path $root 'CHANGELOG.md'
+    if (Test-Path $cl) { $m = [regex]::Match([IO.File]::ReadAllText($cl), "(?ms)^## $([regex]::Escape($Version))\s*?\r?\n(.*?)(?=^## |\z)"); if ($m.Success) { $story = "## What is new`n`n" + $m.Groups[1].Value.Trim() } }
+    $story += "`n`n## Which file`n`n- **$big** for phones and most TVs`n- **$old** when the first one does not install`n`nInstall it over the old version: history and downloads stay. Zinema 1.5 and newer also find this update in Settings, App."
+    Text $nf $story
     & gh release create "v$Version" "$apk\$big" "$apk\$old" "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
     if ($LASTEXITCODE) { throw 'The release was not finished. Check the internet and run PUBLISH again; it takes the next version number.' }
     $got = ''; foreach ($i in 1..6) { Start-Sleep 3; try { $got = (New-Object Net.WebClient).DownloadString("https://github.com/$repo/releases/latest/download/version.json") } catch { }; if ($got -match "`"code`":$code,") { break } }

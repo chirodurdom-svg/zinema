@@ -1,36 +1,75 @@
 # Zinema
 
-A home film site and Android app for the media servers of a local network (h5ai file lists). It finds the titles and posters by itself, keeps the list up to date, and plays them. It holds no films, and it only works for people who can already reach those servers.
+An Android app and a home website for watching films and series from the media servers of a local network (h5ai file lists). It finds titles, posters, seasons and episodes by itself, keeps the list up to date, and plays every file as it is.
 
-## Android app
+Zinema holds no films. It only works for people whose network can already reach those servers.
 
-Get the newest APK from [Releases](https://github.com/chirodurdom-svg/zinema/releases/latest):
+**[Download the newest version](https://github.com/chirodurdom-svg/zinema/releases/latest)** · [What changed](CHANGELOG.md)
 
-- `Zinema-<version>.apk` for phones and most TVs
-- `Zinema-<version>-old-devices.apk` when the first one does not install
+## Installing the app
 
-The app needs no computer. It talks to the media servers itself, plays every format as it is, downloads for watching without internet, and looks here for its own updates.
+1. Open the [newest release](https://github.com/chirodurdom-svg/zinema/releases/latest) on the phone.
+2. Download `Zinema-<version>.apk`. If it does not install, take `Zinema-<version>-old-devices.apk`, for older phones and some TVs.
+3. Android asks whether this source may install apps. Allow it.
+4. Open Zinema on the Wi-Fi of the house.
 
-## Website
+Android 7 or newer. No account, no computer needed. Install new versions over the old one: history and downloads stay. From 1.5 on the app finds updates itself, in **Settings, App, Check for updates**.
 
-Needs [Node.js](https://nodejs.org) 20 or newer and [ffmpeg](https://ffmpeg.org).
+## What the app does
+
+**Finding something**
+- Home page with a banner, Trending, Recently uploaded and a row for every section
+- Bottom bar: Home, Movies, Series, Animation, Others, Downloads
+- Search while you type, across everything or inside the open section, with help for small spelling mistakes
+- Looks for new uploads when it opens, and every 10 minutes while it is open
+
+**Player**
+- Plays MKV, MP4, AVI, H.264, HEVC and surround sound without converting anything
+- Audio language, subtitles, subtitle size, colour, position, background and timing, audio sync, speed
+- Screen sizes: Best fit, Fit screen, Fill, 16:9, Center
+- Lock, mute, next episode, Picture-in-Picture, background play
+- Goes on where you stopped
+
+| Shortcut | What it does |
+|---|---|
+| Slide up or down on the left | Brightness |
+| Slide up or down on the right | Volume |
+| Slide sideways | Seek |
+| Double-tap left or right | Back or forward 10 seconds |
+| Press and hold | Double speed |
+| Pinch | Fit screen or Best fit |
+
+Every shortcut and every button can be switched off in **Settings, Player**.
+
+**Downloads**
+- Four connections at once, with pause, resume and Undo after deleting
+- Kept on the phone, on a memory card or in a folder of your own
+- Wi-Fi only, unless you allow mobile data
+
+**Yours**
+- Avatar or your own photo, name, five colour themes
+- History and Watchlist. All of it stays on the phone.
+
+**If the app closes by itself**, the next start shows a report with the reason. Send it to whoever looks after the app.
+
+## The website
+
+The same pages for a browser, run by one computer in the house. It needs [Node.js](https://nodejs.org) 20 or newer and [ffmpeg](https://ffmpeg.org), which converts what a browser cannot play.
 
     node server.mjs
 
-Then open http://localhost:4600. `config.json` holds the servers, the port, and whether other devices in the house may connect (`"lan": true`). On Windows, `host-kit/SETUP.bat` sets up a whole PC.
+Then open http://localhost:4600. `config.json` holds the servers, the port and whether other devices in the house may connect (`"lan": true`). There is no password, so keep it inside your own network. `host-kit/SETUP.bat` sets up a whole Windows PC.
 
 ## Changing the app and publishing updates
 
-Double-click `PUBLISH.bat`. It builds, signs and uploads a new version; see [AGENTS.md](AGENTS.md).
+Double-click `PUBLISH.bat`. It takes the next version number, builds, signs, and puts the code and the APKs here; phones find the update by themselves. `COPY-TO-PENDRIVE.bat` takes the project to another PC. [AGENTS.md](AGENTS.md) explains the project to developers and AI assistants.
 
-## Building the app by hand
-
-JDK 17 and the Android SDK (platform 36):
+By hand, with JDK 17 and the Android SDK (platform 36):
 
     cd android
     gradlew.bat :app:assembleRelease
 
-Signing needs `android/porda.jks` and `android/keystore.properties` (`password=...`) of your own. `gradle :app:testDebugUnitTest` checks the library against the servers and writes the starting list into the app.
+Signing needs `android/porda.jks` and `android/keystore.properties` (`password=...`) of your own; they are not in this repository.
 
 ## Uses
 

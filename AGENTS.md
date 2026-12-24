@@ -10,6 +10,8 @@ Change the code, then run one command. It takes the next version number, builds,
 
 Add `-DryRun` first to try everything without uploading. People double-click `PUBLISH.bat` instead. It needs `gh auth login` once on each PC, and gets Java and the Android SDK by itself.
 
+First write what changed under a new `## <version>` at the top of `CHANGELOG.md`, in plain words for the people who use the app; the script puts that text on the release page. Keep the list of features in `README.md` true.
+
 Publish only when the owner asked for it. Do not make releases by hand: phones need `version.json`, which the script writes.
 
 ## Rules
