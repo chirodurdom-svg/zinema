@@ -11,7 +11,7 @@ class Settings(context: Context) {
         val PLAYER = mapOf(
             "autonext" to "1", "pip" to "0", "background" to "0", "fit" to "0", "speed" to "1", "skip" to "10", "audio" to "", "audiosync" to "0", "timeleft" to "0", "rotlock" to "0",
             "gbright" to "1", "gvolume" to "1", "gseek" to "1", "gtap" to "1", "ghold" to "0", "holdspeed" to "2",
-            "bmute" to "1", "block" to "1", "bskip" to "1", "baudio" to "1", "bsubs" to "1", "bfit" to "1", "bmore" to "1", "bpip" to "0", "bsleep" to "1", "blist" to "1", "boost" to "1", "preview" to "1", "nightsound" to "0", "bright" to "",
+            "bmute" to "1", "block" to "1", "bskip" to "1", "baudio" to "1", "bsubs" to "1", "bfit" to "1", "bmore" to "1", "bpip" to "0", "bsleep" to "1", "blist" to "1", "boost" to "1", "preview" to "1", "nightsound" to "0", "voicelevel" to "60", "bright" to "",
             "suboff" to "0", "subs" to "", "subsize" to "100", "subcolor" to "FFFFFF", "subpos" to "0", "subback" to "0", "subedge" to "shadow")
         val OTHER = mapOf("connections" to "0", "place" to "phone", "folder" to "", "foldername" to "", "theme" to "light", "avatar" to "0", "name" to "", "autoupdate" to "1",
             "lock" to "0", "alerts" to "1", "autoget" to "0", "night" to "0", "autodelete" to "0", "deleteafter" to "24", "hidewatched" to "0", "kidsanime" to "0", "tmdb" to "", "introsound" to "1", "glass" to "auto")

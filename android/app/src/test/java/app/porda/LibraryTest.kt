@@ -32,6 +32,14 @@ class LibraryTest {
         for (i in pick) { t = System.currentTimeMillis(); val j = again.item(i.id)!!; println("item ${i.title}: ${again.detail(i.id)!!.files.size} files of ${i.n}, ${System.currentTimeMillis() - t} ms"); assertEquals(i.n, again.detail(i.id)!!.files.size); File("build/item-${i.id}.json").writeText(j) }
     }
 
+    /** The packed genres, with the real list. Writes what the pages would get to build/. */
+    @Test fun realGenres() {
+        val f = File("src/main/assets/genres.tsv"); org.junit.Assume.assumeTrue(f.exists()); val lib = Library(shipped); lib.load(); val g = Genres(File("build/none.tsv")) { f.inputStream() }; lib.genres = g
+        val l = lib.state.titles.filter { it.cat != "tutorial" && it.cat != "wrestling" }; var t = System.nanoTime(); val j = lib.genres(); println("genres ${(System.nanoTime() - t) / 1000000} ms, asked ${l.count { g.of(it) != null } * 100 / l.size} %, with a genre ${l.count { g.full(it) != 0 } * 100 / l.size} %"); println(j.take(1500))
+        t = System.nanoTime(); lib.genres(); val x = lib.list("", "", "recent", 0, Library.Filter(genre = 27)); println("horror ${(System.nanoTime() - t) / 1000000} ms ${x.take(80)}")
+        File("build/genres.json").writeText(j); File("build/genre-list.json").writeText(x)
+    }
+
     @Test fun names() {
         assertEquals(listOf("a 2", "a 10", "b"), listOf("b", "a 10", "a 2").sortedWith { a, b -> Parse.natural(a, b) })
         assertEquals("spider man and friends", norm("Spider-Man & Friends"))

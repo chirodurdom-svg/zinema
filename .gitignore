@@ -17,3 +17,9 @@
 keystore.properties
 # the TMDB key that is built into the app
 /android/tmdb.txt
+# Genres from TMDB, made by tools/genres.mjs: in the app, not in the repository
+/android/app/src/main/assets/genres.tsv*
+# the Windows app: made or fetched on each computer
+/windows/node_modules/
+/windows/dist/
+/windows/bin/

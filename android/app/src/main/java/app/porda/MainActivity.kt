@@ -149,7 +149,7 @@ class MainActivity : Activity() {
         override fun close() { try { s?.close() } catch (e: Throwable) { } }
     })
 
-    private fun filter(q: (String) -> String) = Library.Filter(q("y"), q("r").toIntOrNull() ?: 0, q("d") == "1", q("nc") == "1", q("h") == "1")
+    private fun filter(q: (String) -> String) = Library.Filter(q("y"), q("r").toIntOrNull() ?: 0, q("d") == "1", q("nc") == "1", q("h") == "1", q("g").toIntOrNull() ?: 0, q("k"))
     private fun api(name: String, q: (String) -> String): String {
         app.ready.await(60, TimeUnit.SECONDS)
         val l = app.library
@@ -157,12 +157,13 @@ class MainActivity : Activity() {
             when (name) {
                 "status" -> { app.refresh(); l.status() }
                 "home" -> l.home()
+                "genres" -> l.genres()
                 "list" -> l.list(q("cat"), q("sub"), q("sort"), q("page").toIntOrNull() ?: 0, filter(q))
                 "random" -> l.random(q("cat"), filter(q), app.store.recent()) { app.about.similar(it) }
                 "about" -> l.shown.byId[q("id")]?.let { app.about.of(it) } ?: "{}"
                 "search" -> l.search(q("q"), q("cat"), (q("limit").toIntOrNull() ?: 60).coerceIn(1, 300), filter(q))
                 "cards" -> l.cards(q("ids").split(','))
-                "item" -> { PlayerActivity.warm(); l.item(q("id")) ?: throw IOException("This title is no longer on the server.") }
+                "item" -> { PlayerActivity.warm(app); l.item(q("id")) ?: throw IOException("This title is no longer on the server.") }
                 else -> "{}"
             }
         } catch (e: IOException) {

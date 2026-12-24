@@ -132,7 +132,18 @@ try {
         $b = & "$sdk\build-tools\36.0.0\aapt2.exe" dump badging $f | Select-Object -First 1; if ($b -notmatch "versionCode='$code' versionName='$([regex]::Escape($Version))'") { throw "$n is not version $Version." }
         $parts[$n] = [ordered]@{ file = $n; size = (Get-Item $f).Length; sha256 = (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() }
     }
-    Text "$apk\version.json" (([ordered]@{ code = $code; name = $Version; arm64 = $parts[$big]; arm = $parts[$old] } | ConvertTo-Json -Compress) + "`n")
+    # The Windows app, where its tools are: windows\node_modules (npm install in windows) and windows\bin (ffmpeg.exe, ffprobe.exe, LICENSE).
+    $exe = $null; $w = Join-Path $root 'windows'
+    if ((Test-Path "$w\node_modules\electron\dist\electron.exe") -and (Test-Path "$w\bin\ffmpeg.exe")) {
+        Write-Host 'Building the Windows app. This takes a few minutes.'
+        $env:ZINEMA_VERSION = $Version; $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'; $whole = $Version; while ($whole.Split('.').Count -lt 3) { $whole += '.0' }
+        & cmd /c "cd /d `"$w`" && node_modules\.bin\electron-builder.cmd --win nsis --x64 --publish never -c.extraMetadata.version=$whole > `"$log`" 2>&1"
+        $exe = "Zinema-$Version.exe"; if ($LASTEXITCODE -or -not (Test-Path "$w\dist\$exe")) { throw "The Windows app could not be built. The whole report: $log" }
+        Get-ChildItem $apk -Filter 'Zinema*.exe' | Remove-Item; Copy-Item "$w\dist\$exe" "$apk\$exe"
+        $parts[$exe] = [ordered]@{ file = $exe; size = (Get-Item "$apk\$exe").Length; sha256 = (Get-FileHash "$apk\$exe" -Algorithm SHA256).Hash.ToLower() }
+    } else { Write-Host 'The Windows app is left out: windows\node_modules or windows\bin is missing.' -ForegroundColor Yellow }
+    $all = [ordered]@{ code = $code; name = $Version; arm64 = $parts[$big]; arm = $parts[$old] }; if ($exe) { $all.exe = $parts[$exe] }
+    Text "$apk\version.json" (($all | ConvertTo-Json -Compress) + "`n")
     Write-Host "Built and signed: $apk"
 
     Say '6 of 6  GitHub'
@@ -149,9 +160,9 @@ try {
     Write-Host 'Uploading the APKs. This can take a few minutes.'
     $nf = Join-Path $env:TEMP 'zinema-notes.txt'; $story = $Notes; $cl = Join-Path $root 'CHANGELOG.md'
     if (Test-Path $cl) { $m = [regex]::Match([IO.File]::ReadAllText($cl), "(?ms)^## $([regex]::Escape($Version))\s*?\r?\n(.*?)(?=^## |\z)"); if ($m.Success) { $story = "## What is new`n`n" + $m.Groups[1].Value.Trim() } }
-    $story += "`n`n## Which file`n`n- **$big** for phones and most TVs`n- **$old** when the first one does not install`n`nInstall it over the old version: history and downloads stay. Zinema 1.5 and newer also find this update in Settings, App."
+    $story += "`n`n## Which file`n`n- **$big** for phones and most TVs`n- **$old** when the first one does not install$(if ($exe) { "`n- **$exe** for Windows 10 and 11. Windows may say it does not know the publisher: choose More info, Run anyway" })`n`nInstall it over the old version: history and downloads stay. Zinema 1.5 and newer also find this update in Settings, App."
     Text $nf $story
-    & gh release create "v$Version" "$apk\$big" "$apk\$old" "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
+    & gh release create "v$Version" "$apk\$big" "$apk\$old" $(if ($exe) { "$apk\$exe" }) "$apk\version.json" --repo $repo --title "Zinema $Version" --notes-file $nf
     if ($LASTEXITCODE) { throw 'The release was not finished. Check the internet and run PUBLISH again; it takes the next version number.' }
     # Asked directly: the public address can show the version before for a few minutes.
     $got = ''; foreach ($i in 1..6) { $got = & gh api "repos/$repo/releases/latest" --jq .tag_name; if ($got -eq "v$Version") { break }; Start-Sleep 3 }

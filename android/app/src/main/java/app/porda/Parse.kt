@@ -21,6 +21,8 @@ class Title(
     val dir: String,
 ) {
     var files: List<Video> = emptyList()
+    /** See [Genres]; -1 until it was looked up. */
+    @Volatile var genre = -1
     val key: String = norm(title)
     val words: List<String> = key.split(' ')
     val twin: String = key.replace(" ", "") + "|" + year

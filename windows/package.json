@@ -1,0 +1,90 @@
+{
+  "name": "zinema",
+  "productName": "Zinema",
+  "version": "2.5.0",
+  "description": "Home cinema for the house network",
+  "author": "Zinema",
+  "main": "main.mjs",
+  "type": "module",
+  "private": true,
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "scripts": {
+    "start": "electron .",
+    "build": "electron-builder --win nsis --x64 --publish never"
+  },
+  "build": {
+    "appId": "app.zinema.windows",
+    "productName": "Zinema",
+    "copyright": "Zinema",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.mjs",
+      "preload.cjs",
+      "build/icon.ico",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../server.mjs",
+        "to": "site/server.mjs"
+      },
+      {
+        "from": "../config.json",
+        "to": "site/config.json"
+      },
+      {
+        "from": "../lib",
+        "to": "site/lib"
+      },
+      {
+        "from": "../public",
+        "to": "site/public"
+      },
+      {
+        "from": "../android/app/src/main/assets/genres.tsv",
+        "to": "site/genres.tsv"
+      },
+      {
+        "from": "../android/app/src/main/assets/intro.m4a",
+        "to": "site/intro.m4a"
+      },
+      {
+        "from": "../android/tmdb.txt",
+        "to": "site/tmdb.txt"
+      },
+      {
+        "from": "bin",
+        "to": "bin"
+      }
+    ],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "compression": "maximum",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Zinema-${env.ZINEMA_VERSION}.${ext}",
+      "shortcutName": "Zinema",
+      "createDesktopShortcut": true,
+      "deleteAppDataOnUninstall": false
+    }
+  }
+}

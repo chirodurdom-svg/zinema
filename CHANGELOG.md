@@ -1,5 +1,26 @@
 # Changes
 
+## 2.5
+**Zinema for Windows.** The same app for a PC with Windows 10 or 11: glass look, profiles, downloads that can be paused, and updates by itself.
+
+**Clear glass**
+- The glass is clear now: what lies behind it stays sharp and bends along the edge.
+- The marker of the bottom bar is a drop of glass. Pull it along with a finger, and the icons bend beneath it.
+- Settings, App, Glass effect: Auto, Clear glass, Blur glass or Off. Auto turns it off by itself on a device that cannot keep up.
+
+**Genre**
+- Genre takes the place of Others: action, comedy, horror and seventeen more, over all films and series. Awards & TV Shows, Tutorials and Wrestling are there too.
+- The filter can choose a genre inside any section.
+
+**Player**
+- Clean voice has a bar for its strength, from 10 to 100%. You hear the change while you slide.
+- Films open faster: the video engine is ready before Play is pressed, and stays ready for the next film.
+- Ten-bit films no longer show wrong or negative colours on phones whose video chip does not know them. For any other film there is "Fix wrong colours" in the player's menu.
+
+**The website of the house**
+- It has everything the app has: the glass look, Genre, filters, ratings, profiles, kids mode, Settings and the new player. The big posters follow the mouse and are seen whole.
+- Fixed: Download on the website did not save anything, and the lists of the menu closed before the mouse reached them.
+
 ## 2.4
 **The biggest change of look so far.** Zinema is now made of glass, over the colours of the film you are looking at.
 

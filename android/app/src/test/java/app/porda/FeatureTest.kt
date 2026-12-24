@@ -41,6 +41,28 @@ class FeatureTest {
         code = 10000; assertTrue("the next version is offered", open().second)
         app.settings["autoupdate"] = "0"; assertFalse("switched off", open().second); s.close()
     }
+    @Test fun genres() {
+        val l = app.library; val f = java.io.File(app.filesDir, "g.tsv").apply { delete() }; val a = Genres.bit(28); val c = Genres.bit(35)
+        l.genres = Genres(f) { "filma|2024\t${(a or c).toString(36)}\nfilmc|1994\t${a.toString(36)}\nfilmn|2016s\t${c.toString(36)}\n".byteInputStream() }; l.learned()
+        fun of(g: Int, k: String = "", h: Boolean = false) = ids(l.list("", "", "title", 0, Library.Filter(genre = g, kind = k, hide = h))).toSet()
+        assertEquals(setOf("a", "c"), of(28)); assertEquals(setOf("a", "n"), of(35)); assertEquals("series only", setOf("n"), of(35, "show")); assertEquals("films only", setOf("a"), of(35, "movie")); assertEquals("its section says so", setOf("k"), of(16)); assertEquals(emptySet<String>(), of(27))
+        assertEquals("searching inside a genre", listOf("a"), ids(l.search("film", "", 9, Library.Filter(genre = 28, year = "2024"))))
+        val asked = ArrayList<String>(); assertEquals(2, l.genres!!.fill(l.state.titles, 40) { asked.add(it.id); if (it.id == "b") Genres.bit(27) else 0 }); assertEquals("only what is not known", setOf("b", "k"), asked.toSet()); l.learned(); assertEquals(setOf("b"), of(27))
+        l.genres = Genres(f); l.learned(); assertEquals("kept on the phone", setOf("b"), of(27)); assertEquals("not asked twice", 3, l.genres!!.fill(l.state.titles, 40) { 0 })
+        assertEquals("no internet", 0, Genres(java.io.File(app.filesDir, "g2.tsv")).fill(l.state.titles, 40) { throw java.io.IOException() })
+        assertEquals("two in one", Genres.bit(878) or Genres.bit(14), Genres.mask(listOf(10765))); assertEquals(20, Genres.ALL.size)
+        val kid = JSONObject(l.genres()); assertTrue(kid.has("genres")); assertTrue(kid.has("more"))
+    }
+    @Test fun cleanVoiceStrength() {
+        assertEquals("as it was", 5f, PlayerActivity.band(1000f, 60), 0.01f); assertEquals(-12f, PlayerActivity.band(60f, 60), 0.01f)
+        for (l in 20..100 step 10) { assertTrue("more voice", PlayerActivity.band(1000f, l) > PlayerActivity.band(1000f, l - 10)); assertTrue("less rumble", PlayerActivity.band(60f, l) < PlayerActivity.band(60f, l - 10)); for (f in listOf(31f, 62f, 125f, 250f, 1000f, 8000f, 16000f)) assertTrue(PlayerActivity.band(f, l) in -20f..20f) }
+        assertEquals(listOf(0, 0, 0, 1, 1, 1, 1, 2, 2, 2), (10..100 step 10).map { PlayerActivity.hold(it) }); assertEquals("60", app.settings["voicelevel"])
+    }
+    @Test fun tenBitsNeedARightChip() {
+        fun deep(c: String, p: Int, hevc: Boolean, avc: Boolean) = PlayerActivity.tooDeep(c, p, hevc, avc)
+        assertTrue("ten-bit HEVC, old chip", deep("hevc", 2, false, false)); assertFalse("ten-bit HEVC, good chip", deep("hevc", 2, true, false)); assertTrue(deep("HEVC", 4, false, true)); assertFalse("ordinary HEVC", deep("hevc", 1, false, false))
+        assertTrue("ten-bit H.264", deep("h264", 110, true, false)); assertFalse("ordinary H.264", deep("h264", 100, false, false)); assertFalse("unknown", deep("hevc", -1, false, false)); assertFalse(deep("mp4v", 2, false, false))
+    }
     @Test fun filters() {
         val l = app.library; fun f(y: String = "", r: Int = 0, d: Boolean = false, nc: Boolean = false, h: Boolean = false) = ids(l.list("hindi", "", "title", 0, Library.Filter(y, r, d, nc, h))).toSet()
         assertEquals(setOf("a", "b", "c"), f()); assertEquals(setOf("a"), f(y = "2024")); assertEquals(setOf("c"), f(y = "1990s")); assertEquals(setOf("a", "c"), f(r = 1080)); assertEquals(setOf("a"), f(d = true)); assertEquals(setOf("a", "c"), f(nc = true))

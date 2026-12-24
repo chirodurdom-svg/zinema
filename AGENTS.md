@@ -23,7 +23,10 @@ Publish only when the owner asked for it. Do not make releases by hand: phones n
 - `android/app/src/main/assets/library/` is a starting list of titles and stays out of git. Without it the app still works, but its first start takes longer.
 - `android/app/src/main/assets/intro.m4a` is the tune of the opening. Its licence allows it in the app, not as a file to pass on, so it stays out of git. Without it the opening is silent.
 - The owner wants plain screens: few colours, short words, no explaining of what is obvious.
-- `public/glass.css` is the look of the Android app only; the website uses `style.css` alone. Blur belongs on things that stay in place (bars, sheets), never on what scrolls.
+- The Android app, the website and the Windows app show the same pages from `public/`. On the phone `window.Native` answers them, elsewhere `public/web.js` does. A new method of `Native` needs an answer in both, or its row goes into `PHONE` in `web.js`.
+- `windows/` is the Windows app: Electron starts `server.mjs` for this PC only and shows it. To build it: `npm install` in `windows`, `node node_modules/electron/install.js`, and `ffmpeg.exe`, `ffprobe.exe`, `LICENSE` from the essentials build of gyan.dev in `windows/bin`. `tools/publish.ps1` then builds and uploads it too.
+- `public/glass.css` is the look on top of `style.css`. `lens.js` bends the light, `touch.js` moves the drop of glass and the big posters. Watch out for a MutationObserver that sees its own changes. Blur belongs on things that stay in place (bars, sheets), never on what scrolls.
+- `android/app/src/main/assets/genres.tsv` comes from `node tools/genres.mjs` (needs `android/tmdb.txt`; it goes on where it stopped). It stays out of git. Without it the app learns forty titles at each look at the servers.
 - Long lists are made of `.block` grids of twelve cards with `content-visibility`, so only what is near the screen costs time. The column counts in `style.css` must divide twelve.
 - The media servers answer with an empty page when a request has no User-Agent.
 - The owner wants the app light, smooth and simple, with a blue seek bar in the player and a blue light in the bottom bar.

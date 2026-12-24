@@ -2,6 +2,8 @@
 
 An Android app and a home website for watching films and series from the media servers of a local network (h5ai file lists). It finds titles, posters, seasons and episodes by itself, keeps the list up to date, and plays every file as it is.
 
+The same pages also come as an app for Windows 10 and 11.
+
 Zinema holds no films. It only works for people whose network can already reach those servers.
 
 **[Download the newest version](https://github.com/chirodurdom-svg/zinema/releases/latest)** · [What changed](CHANGELOG.md)
@@ -15,11 +17,13 @@ Zinema holds no films. It only works for people whose network can already reach 
 
 Android 7 or newer. No account, no computer needed. Install new versions over the old one: history and downloads stay. From 1.5 on the app finds updates itself, in **Settings, App, Check for updates**.
 
+**On a PC:** download `Zinema-<version>.exe` and open it. Windows may say it does not know the publisher: choose **More info**, **Run anyway**. It finds updates itself too.
+
 ## What the app does
 
 **Finding something**
 - Home page with a banner, Trending, Recently uploaded and a row for every section
-- Bottom bar: Home, Movies, Series, Animation, Others, Downloads
+- Bottom bar: Home, Movies, Series, Animation, Genre, Downloads
 - Search while you type, across everything or inside the open section, with help for small spelling mistakes
 - Filter by year, quality, dual audio and more; suggestions from what you watched; search by voice
 - Rating, story and cast from [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.

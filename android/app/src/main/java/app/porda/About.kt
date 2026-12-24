@@ -38,13 +38,25 @@ class About(private val dir: File, private val key: () -> String, private val ba
         }
     } catch (e: Exception) { emptyList() }
 
-    private fun find(t: Title): String {
-        val kind = if (t.show) "tv" else "movie"; val name = t.title.replace(Regex("(?<=\\w)-(?=\\w)"), " ")
+    /** The genres alone, with one or two questions. Zero when TMDB does not know the title. */
+    fun genres(t: Title): Int {
+        if (key().isBlank()) throw IOException("no key")
+        val hit = search(t, if (t.show) "tv" else "movie") ?: search(t, if (t.show) "movie" else "tv") ?: return 0
+        val a = hit.optJSONArray("genre_ids") ?: return 0; return Genres.mask(List(a.length()) { a.optInt(it) })
+    }
+
+    private fun search(t: Title, kind: String): JSONObject? {
+        val name = t.title.replace(Regex("(?<=\\w)-(?=\\w)"), " ")
         fun look(year: Boolean): JSONObject? {
-            val l = ask("/search/$kind?include_adult=false&query=" + URLEncoder.encode(name, "UTF-8") + if (year && t.year > 0) (if (t.show) "&first_air_date_year=" else "&year=") + t.year else "").optJSONArray("results") ?: return null
+            val l = ask("/search/$kind?include_adult=false&query=" + URLEncoder.encode(name, "UTF-8") + if (year && t.year > 0) (if (kind == "tv") "&first_air_date_year=" else "&year=") + t.year else "").optJSONArray("results") ?: return null
             return (0 until minOf(l.length(), 10)).mapNotNull { l.optJSONObject(it) }.maxByOrNull { score(t, it) }?.takeIf { score(t, it) >= 2 }
         }
-        val hit = look(true) ?: look(false) ?: return "{}"
+        return look(true) ?: look(false)
+    }
+
+    private fun find(t: Title): String {
+        val kind = if (t.show) "tv" else "movie"
+        val hit = search(t, kind) ?: return "{}"
         val d = ask("/$kind/${hit.getInt("id")}?append_to_response=credits"); val cast = JSONArray(); val genres = JSONArray()
         d.optJSONObject("credits")?.optJSONArray("cast")?.let { a -> for (i in 0 until minOf(a.length(), 8)) a.optJSONObject(i)?.let { cast.put(JSONObject().put("name", it.optString("name")).put("as", it.optString("character"))) } }
         d.optJSONArray("genres")?.let { a -> for (i in 0 until minOf(a.length(), 4)) a.optJSONObject(i)?.let { genres.put(it.optString("name")) } }

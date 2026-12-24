@@ -152,13 +152,33 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     }
 
     /** Choices of the filter. [year] is one year ("2024") or ten of them ("1990s"). */
-    class Filter(private val year: String = "", private val res: Int = 0, private val dual: Boolean = false, private val clean: Boolean = false, val hide: Boolean = false) {
+    class Filter(private val year: String = "", private val res: Int = 0, private val dual: Boolean = false, private val clean: Boolean = false, val hide: Boolean = false, genre: Int = 0, private val kind: String = "") {
+        val bit = Genres.bit(genre)
         private val decade = year.endsWith("s"); private val from = year.removeSuffix("s").toIntOrNull() ?: 0
-        val any: Boolean get() = from > 0 || res > 0 || dual || clean || hide
+        val any: Boolean get() = from > 0 || res > 0 || dual || clean || hide || bit != 0 || kind.isNotEmpty()
         fun ok(t: Title, seen: Set<String>): Boolean {
             if (from > 0) { val e = maxOf(t.year, t.end); if (if (decade) e < from || t.year > from + 9 || t.year == 0 else from < t.year || from > e) return false }
+            if (bit != 0 && t.genre and bit == 0 || kind.isNotEmpty() && t.show != (kind == "show")) return false
             return !(res > 0 && t.res < res) && !(dual && !t.audio.contains("Audio")) && !(clean && t.cam) && !(hide && t.id in seen)
         }
+    }
+    /** Set by the app; without it there are no genres. */
+    var genres: Genres? = null
+    private fun known(s: State): State { val g = genres; if (g != null) for (t in s.titles) if (t.genre < 0) t.genre = g.full(t); return s }
+    /** New genres were learned. */
+    fun learned() { for (t in state.titles) t.genre = -1; shelves = null }
+    @Volatile private var shelves: Triple<State, Set<String>?, String>? = null
+    /** Every genre with how much there is of it and a picture, and the sections that are no genre. */
+    fun genres(): String {
+        val o = only; val s = known(shown); shelves?.let { if (it.first === s && it.second == o) return it.third }
+        val best = trending(s).filter { !it.cam }; val used = HashSet<String>(); val b = StringBuilder()
+        fun art(l: List<Title>): String? { val t = l.firstOrNull { it.poster.isNotEmpty() && it.twin !in used } ?: l.firstOrNull { it.poster.isNotEmpty() }; if (t != null) used.add(t.twin); return t?.id }
+        val kinds = listOf(28, 35, 18, 10749, 53, 27, 878, 14, 12, 80, 9648, 16, 10751, 99, 36, 10752, 10402, 37, 10764, 10767).mapNotNull { id ->
+            val bit = Genres.bit(id); val l = s.titles.filter { it.genre and bit != 0 && it.cat != "tutorial" }; val n = l.mapTo(HashSet()) { it.twin }.size
+            if (n < 3) null else listOf(id, Genres.ALL.first { it.id == id }.name, n, art(best.filter { it.genre and bit != 0 } + l.sortedByDescending { it.added })) }
+        val rest = listOf("shows", "tutorial", "wrestling").mapNotNull { k -> s.byCat[k]?.takeIf { it.isNotEmpty() }?.let { l -> listOf(k, s.label(k), l.size, art(l.sortedByDescending { it.added })) } }
+        Json.obj(b, "genres", Json.arr(kinds) { x, k -> Json.obj(x, "id", k[0], "name", k[1], "count", k[2], "art", k[3]) }, "more", Json.arr(rest) { x, k -> Json.obj(x, "cat", k[0], "name", k[1], "count", k[2], "art", k[3]) })
+        return b.toString().also { shelves = Triple(s, o, it) }
     }
     private val details = ConcurrentHashMap<String, Pair<Long, Title>>()
     @Volatile private var homeCache: Pair<Long, String>? = null
@@ -326,7 +346,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     }
 
     fun list(cat: String, sub: String, sort: String, page: Int, f: Filter = Filter(), size: Int = 60): String {
-        val s = shown; var l = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles.filter { it.cat != "tutorial" }
+        val s = if (f.bit != 0) known(shown) else shown; var l = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles.filter { it.cat != "tutorial" }
         val yr = Regex("^\\d{4}")
         val subs = if (cat.isEmpty()) emptyList() else l.map { it.sub }.filter { it.isNotEmpty() }.distinct().sortedWith { a, b -> if (yr.containsMatchIn(a) && yr.containsMatchIn(b)) b.compareTo(a) else a.compareTo(b, true) }
         if (sub.isNotEmpty()) l = l.filter { it.sub == sub }
@@ -338,7 +358,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
             "rank" -> l.sortedBy { if (it.rank > 0) it.rank else 999 }
             else -> l.sortedByDescending { it.added }
         }
-        if (cat.isEmpty()) l = unique(l, 600)
+        if (cat.isEmpty()) l = unique(l, if (f.any) Int.MAX_VALUE else 600)
         val b = StringBuilder(); Json.obj(b, "total", l.size, "subs", Json.arr(subs) { x, i -> Json.str(x, i) }, "years", Json.arr(years) { x, i -> x.append(i) }, "items", cards(l.drop(page * size).take(size), s)); return b.toString()
     }
 
@@ -347,7 +367,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
      * first what people with the same taste liked ([similar], from TMDB), then the same section, kind and years.
      */
     fun random(cat: String, f: Filter, recent: List<String> = emptyList(), similar: (Title) -> List<Pair<String, Int>> = { emptyList() }): String {
-        val s = shown; val w = seenNow(); val known = recent.toSet()
+        val s = if (f.bit != 0) known(shown) else shown; val w = seenNow(); val known = recent.toSet()
         val pool = (if (cat.isEmpty()) s.titles else s.byCat[cat] ?: emptyList()).filter { it.poster.isNotEmpty() && it.id !in w && it.id !in known && f.ok(it, w) && it.cat != "tutorial" && it.cat != "wrestling" }
         val good = pool.filter { !it.cam && it.res >= 720 && it.year > 0 }
         val taste = recent.take(30).mapNotNull { s.byId[it] }.filter { cat.isEmpty() || it.cat == cat }; var t: Title? = null
@@ -364,7 +384,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     fun cards(ids: List<String>): String { val s = shown; return cards(ids.mapNotNull { s.byId[it] }, s).s.toString() }
 
     fun search(q: String, cat: String, limit: Int, f: Filter = Filter()): String {
-        val s = shown; val terms = norm(q).split(' ').filter { it.isNotEmpty() }
+        val s = if (f.bit != 0) known(shown) else shown; val terms = norm(q).split(' ').filter { it.isNotEmpty() }
         if (terms.isEmpty()) return "{\"total\":0,\"items\":[]}"
         var pool = if (cat.isNotEmpty()) s.byCat[cat] ?: emptyList() else s.titles
         if (f.any) { val w = seenNow(); pool = pool.filter { f.ok(it, w) } }

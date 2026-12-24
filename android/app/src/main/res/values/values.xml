@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name">Zinema</string>
     <color name="bg">#0C0F14</color>
     <color name="red">#F2303C</color>
     <style name="Porda" parent="android:Theme.Material.NoActionBar">
+        <!-- it is dark already: phones that force a dark mode must not turn colours around -->
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>

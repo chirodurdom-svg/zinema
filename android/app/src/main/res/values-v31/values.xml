@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Android's own start picture stays plain, so the opening is not shown twice. -->
     <style name="Porda" parent="android:Theme.Material.NoActionBar">
+        <!-- it is dark already: phones that force a dark mode must not turn colours around -->
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:statusBarColor">@color/bg</item>
         <item name="android:navigationBarColor">@color/bg</item>

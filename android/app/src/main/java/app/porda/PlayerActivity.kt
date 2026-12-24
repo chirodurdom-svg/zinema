@@ -62,8 +62,38 @@ class PlayerActivity : Activity() {
         private const val PANEL = 0xF0141920.toInt()
         private const val DIM = 0xFFB4B9C3.toInt()
         /** Loads the video engine while the title page is being read, so Play does not have to wait for it. */
-        fun warm() { if (!warmed) { warmed = true; thread(name = "warm", priority = Thread.MIN_PRIORITY) { try { LibVLC.loadLibraries() } catch (e: Throwable) { } } } }
+        fun warm(app: App) { if (!warmed) { warmed = true; thread(name = "warm") { try { engine(app, options(app.settings)) } catch (e: Throwable) { } } } }
         @Volatile private var warmed = false
+        private var engine: LibVLC? = null; private var engineWith = emptyList<String>()
+        /** Making the engine is the slowest step of opening a film, so one is made beforehand and kept for the next film too; only other subtitle or sound settings need a new one. */
+        @Synchronized private fun engine(c: Context, with: List<String>): LibVLC {
+            engine?.let { if (engineWith == with) return it }
+            val old = engine; engine = null; val v = LibVLC(c.applicationContext, ArrayList(with)); v.setUserAgent("FilmApp", "FilmApp"); engine = v; engineWith = with
+            if (old != null) closer.execute { try { old.release() } catch (e: Throwable) { } }
+            return v
+        }
+        private fun options(set: Settings): List<String> = listOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook(set) + nightSound(set)
+        /** How strong Clean voice is, from 10 to 100; 60 is what it was before there was a bar. */
+        private fun strength(set: Settings) = set.int("voicelevel").coerceIn(10, 100)
+        /** The part that holds loud moments back is chosen when the engine is made: gentle, usual or firm. */
+        internal fun hold(level: Int) = if (level < 40) 0 else if (level < 80) 1 else 2
+        private fun nightSound(set: Settings) = if (!set.on("nightsound")) emptyList() else hold(strength(set)).let { h -> listOf("--audio-filter=compressor", "--compressor-threshold=" + listOf(-18, -24, -30)[h], "--compressor-ratio=" + listOf(3, 6, 10)[h], "--compressor-knee=4", "--compressor-attack=10", "--compressor-release=250", "--compressor-makeup-gain=" + listOf(4, 8, 11)[h]) }
+        /** How much a tone is raised or lowered: speech up, rumble and hiss down. The engine takes no more than 20. */
+        internal fun band(f: Float, level: Int): Float = ((if (f < 100) -12f else if (f < 250) -6f else if (f < 450) 1f else if (f < 4000) 5f else if (f < 7000) 0f else -6f) * level / 60f).coerceIn(-20f, 20f)
+        private fun subtitleLook(set: Settings): List<String> {
+            val back = set.int("subback"); val edge = set["subedge"]
+            return listOf("--freetype-color=" + (set["subcolor"].toIntOrNull(16) ?: 0xFFFFFF), "--freetype-background-color=0", "--freetype-background-opacity=" + (if (back == 2) 255 else if (back == 1) 140 else 0),
+                "--freetype-outline-thickness=" + (if (edge == "outline") 6 else if (edge == "shadow") 2 else 0), "--freetype-outline-opacity=" + (if (edge == "none") 0 else 255), "--freetype-shadow-opacity=" + (if (edge == "shadow") 200 else 0),
+                "--sub-margin=" + listOf(0, 60, 140)[set.int("subpos").coerceIn(0, 2)])
+        }
+        /** Films in ten-bit colour are common among series. A video chip that does not know them shows wrong or negative colours, so on such phones the processor decodes them. */
+        private val chip by lazy {
+            val all = try { android.media.MediaCodecList(android.media.MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder && (if (Build.VERSION.SDK_INT >= 29) it.isHardwareAccelerated else !it.name.startsWith("OMX.google.") && !it.name.startsWith("c2.android.")) } } catch (e: Exception) { emptyList() }
+            fun knows(type: String, vararg deep: Int): Boolean { val l = all.filter { i -> i.supportedTypes.any { it.equals(type, true) } }; return l.isEmpty() || l.any { i -> try { i.getCapabilitiesForType(type).profileLevels.any { it.profile in deep } } catch (e: Exception) { true } } }
+            Pair(knows("video/hevc", 2, 4096, 8192), knows("video/avc", 16))
+        }
+        /** @param profile as the file says it: 2 and above is ten bits or more for HEVC, 110 and above for H.264 */
+        internal fun tooDeep(codec: String, profile: Int, hevcTen: Boolean, avcTen: Boolean): Boolean { val c = codec.lowercase(); return if (c.startsWith("hev") || c.startsWith("hvc") || c.contains("265")) !hevcTen && (profile == 2 || profile == 4) else (c.startsWith("h264") || c.startsWith("avc") || c.contains("264")) && !avcTen && profile in listOf(110, 122, 244) }
         /** Closing a stalled stream can take seconds, so it happens here, one after the other. */
         private val closer = java.util.concurrent.Executors.newSingleThreadExecutor()
     }
@@ -77,7 +107,8 @@ class PlayerActivity : Activity() {
     private val sound by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var clips: List<Clip> = emptyList()
     private var at = 0
-    private var vlc: LibVLC? = null
+    private var engineHold = 1                                   // how firmly this engine holds loud moments back
+    private var soft = ""                                        // the video the processor decodes because the chip would show wrong colours
     private var player: MediaPlayer? = null
     private var time = 0L; private var length = 0L
     private var target = -1L; private var targetAt = 0L          // where a seek is heading
@@ -203,14 +234,13 @@ class PlayerActivity : Activity() {
         listButton.visibility = if (clips.size > 1 && set.on("blist")) View.VISIBLE else View.GONE
         spinner.visibility = View.VISIBLE; trouble.visibility = View.GONE
         try {
-            val v = LibVLC(this, arrayListOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook() + nightSound())
-            vlc = v; v.setUserAgent("FilmApp", "FilmApp")
+            val v = engine(this, options(set)); engineHold = hold(strength(set))
             val p = MediaPlayer(v); player = p
             if (!behind) { p.attachViews(screen, null, true, false); p.videoScale = FITS[fit].first }
             p.setEventListener { e -> if (alive && player === p) event(p, e) }
             // A file in a folder of the user's own is only reachable through an open handle.
             val m = if (c.uri.scheme == "content") Media(v, contentResolver.openFileDescriptor(c.uri, "r")!!.also { fd = it }.fileDescriptor) else Media(v, c.uri)
-            m.setHWDecoderEnabled(true, false); if (behind) m.addOption(":no-video")
+            val chip = soft != c.id && app.store.track(c.title, "d") != "soft"; m.setHWDecoderEnabled(chip, false); if (behind) m.addOption(":no-video")
             for (o in listOf(":network-caching=1000", ":file-caching=300", ":http-reconnect", ":no-sub-autodetect-file", ":no-mkv-preload-local-dir")) m.addOption(o)
             if (time > 5000) m.addOption(":start-time=" + (time / 1000))
             p.media = m; m.release()
@@ -224,20 +254,13 @@ class PlayerActivity : Activity() {
     }
 
     /** Voices stay, music and explosions go down: loud moments are held back, and the range of speech is lifted above the rest. */
-    private fun nightSound() = if (!set.on("nightsound")) emptyList() else listOf("--audio-filter=compressor", "--compressor-threshold=-24", "--compressor-ratio=6", "--compressor-knee=4", "--compressor-attack=10", "--compressor-release=250", "--compressor-makeup-gain=8")
     private fun voices(p: MediaPlayer) {
         if (!set.on("nightsound")) return
         try {
-            val e = MediaPlayer.Equalizer.create(); e.preAmp = 8f
-            for (i in 0 until MediaPlayer.Equalizer.getBandCount()) { val f = MediaPlayer.Equalizer.getBandFrequency(i); e.setAmp(i, if (f < 100) -12f else if (f < 250) -6f else if (f < 450) 1f else if (f < 4000) 5f else if (f < 7000) 0f else -6f) }
+            val e = MediaPlayer.Equalizer.create(); val level = strength(set); e.preAmp = 8f
+            for (i in 0 until MediaPlayer.Equalizer.getBandCount()) e.setAmp(i, band(MediaPlayer.Equalizer.getBandFrequency(i), level))
             p.setEqualizer(e)
         } catch (x: Exception) { }
-    }
-    private fun subtitleLook(): List<String> {
-        val back = set.int("subback"); val edge = set["subedge"]
-        return listOf("--freetype-color=" + (set["subcolor"].toIntOrNull(16) ?: 0xFFFFFF), "--freetype-background-color=0", "--freetype-background-opacity=" + (if (back == 2) 255 else if (back == 1) 140 else 0),
-            "--freetype-outline-thickness=" + (if (edge == "outline") 6 else if (edge == "shadow") 2 else 0), "--freetype-outline-opacity=" + (if (edge == "none") 0 else 255), "--freetype-shadow-opacity=" + (if (edge == "shadow") 200 else 0),
-            "--sub-margin=" + listOf(0, 60, 140)[set.int("subpos").coerceIn(0, 2)])
     }
 
     /** Under the name: the year or the episode, and how sharp the picture is. */
@@ -245,15 +268,23 @@ class PlayerActivity : Activity() {
     /** For files whose name does not say it, the picture itself is measured; wide films are lower than their class. */
     private fun measure() { val c = clips.getOrNull(at) ?: return; if (c.res > 0) return; val v = try { player?.currentVideoTrack } catch (e: Exception) { null } ?: return; val h = max(v.height, v.width * 9 / 16); about(c, listOf(2160, 1080, 720, 576, 480, 360, 240).firstOrNull { h >= it * 0.93 } ?: 0) }
 
+    /** Starts again without the video chip when this film is one it cannot show. */
+    private fun colours(): Boolean {
+        val c = clips.getOrNull(at) ?: return false; if (behind || soft == c.id || app.store.track(c.title, "d") == "soft") return false
+        val t = try { player?.currentVideoTrack } catch (e: Exception) { null } ?: return false
+        if (!tooDeep(t.originalCodec ?: t.codec ?: "", t.profile, chip.first, chip.second)) return false
+        soft = c.id; app.health.mark("ten bits, without the chip"); reload(); return true
+    }
+
     /** Takes the player apart without making the screen wait for the network. */
     private fun close() {
         preview?.close(); preview = null; if (::picture.isInitialized) picture.visibility = View.GONE
-        val p = player; val v = vlc; val f = fd; player = null; vlc = null; fd = null
+        val p = player; val f = fd; player = null; fd = null
         main.removeCallbacks(tracks)
-        if (p == null) { v?.release(); f?.close(); return }
+        if (p == null) { f?.close(); return }
         p.setEventListener(null)
         try { p.detachViews() } catch (e: Exception) { }
-        closer.execute { try { p.stop(); p.release(); v?.release() } catch (e: Throwable) { }; try { f?.close() } catch (e: java.io.IOException) { } }
+        closer.execute { try { p.stop(); p.release() } catch (e: Throwable) { }; try { f?.close() } catch (e: java.io.IOException) { } }
     }
 
     private fun event(p: MediaPlayer, e: MediaPlayer.Event) {
@@ -262,7 +293,7 @@ class PlayerActivity : Activity() {
             MediaPlayer.Event.Playing -> { showPlaying(); if (!slaves) { slaves = true; clips.getOrNull(at)?.let { c -> c.subs.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) }; ownSub(c.id)?.let { f -> touchedSubs = true; p.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) } } }; soonTracks(); if (muted || boost > 0) loud(); voices(p); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
-            MediaPlayer.Event.Vout -> if (e.voutCount > 0) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400) }
+            MediaPlayer.Event.Vout -> if (e.voutCount > 0 && !colours()) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400) }
             MediaPlayer.Event.LengthChanged -> if (e.lengthChanged > 0) length = e.lengthChanged
             MediaPlayer.Event.TimeChanged -> {
                 val t = e.timeChanged
@@ -504,6 +535,20 @@ class PlayerActivity : Activity() {
         for (v in listOf(0.5f, 1f, 1.25f, 1.5f, 2f)) line.addView(text(if (v == 1f) "1×" else name(v), 13f, bold = true).apply { gravity = Gravity.CENTER; isClickable = true; isFocusable = true; setOnClickListener { use(v) }; chips.add(Pair(v, this)) }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         menu.addView(line, LinearLayout.LayoutParams(-1, -2)); slide.progress = (speed.coerceIn(0.25f, 2f) * 20).roundToInt() - 5; label.text = name(speed); for ((v, t) in chips) { val on = abs(v - speed) < 0.01f; t.background = chip(on); t.setTextColor(if (on) 0xFF0C0F14.toInt() else Color.WHITE) }
     }
+    /** How strong Clean voice is; heard while the finger moves. */
+    private fun voiceBar() {
+        val label = text("", 14f, DIM).apply { setPadding(dp(16), dp(2), dp(12), 0) }
+        val slide = SeekBar(this).apply { max = 9; progressTintList = ColorStateList.valueOf(LINE); thumbTintList = ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF); setPadding(dp(16), dp(14), dp(16), dp(14)); keyProgressIncrement = 1 }
+        fun name(l: Int) { label.text = "Strength: $l%"; slide.contentDescription = "Clean voice strength $l percent" }
+        // The firmer or gentler hold on loud moments needs a new start, which is a short pause: only when the finger is lifted.
+        val settle = Runnable { if (alive && set.on("nightsound") && hold(strength(set)) != engineHold) reload() }
+        fun use(l: Int, move: Boolean = true) { val x = l.coerceIn(10, 100); set["voicelevel"] = x.toString(); name(x); if (move) slide.progress = x / 10 - 1; player?.let { voices(it) } }
+        fun later() { main.removeCallbacksAndMessages("voice"); main.postAtTime(settle, "voice", android.os.SystemClock.uptimeMillis() + 700) }
+        slide.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (user) { use((v + 1) * 10, false); if (!b.isPressed) later() } }; override fun onStartTrackingTouch(b: SeekBar) { main.removeCallbacksAndMessages("voice"); b.parent.requestDisallowInterceptTouchEvent(true) }; override fun onStopTrackingTouch(b: SeekBar) { later() } })
+        fun step(s: String, by: Int, d: String) = text(s, 22f, bold = true).apply { gravity = Gravity.CENTER; background = touch(); isClickable = true; isFocusable = true; contentDescription = d; setOnClickListener { use(strength(set) + by); later() } }
+        menu.addView(label); menu.addView(row().apply { addView(step("−", -10, "Weaker"), LinearLayout.LayoutParams(dp(48), dp(48))); addView(slide, LinearLayout.LayoutParams(0, -2, 1f)); addView(step("+", 10, "Stronger"), LinearLayout.LayoutParams(dp(48), dp(48))) }, LinearLayout.LayoutParams(-1, -2))
+        val l = strength(set); slide.progress = l / 10 - 1; name(l)
+    }
     private fun chip(on: Boolean, radius: Int = 19) = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), box(if (on) Color.WHITE else 0x40FFFFFF, radius).apply { setStroke(dp(2), LINE) }); addState(intArrayOf(), if (on) box(Color.WHITE, radius) else glass(0x1FFFFFFF, radius)) }
     /** One box for each episode, two beside each other when the names are short. */
     private fun episodeBoxes() {
@@ -547,7 +592,8 @@ class PlayerActivity : Activity() {
             }
             "more" -> {
                 head("Speed"); speedBar()
-                head("Sound"); pick("Clean voice", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }
+                head("Sound"); pick("Clean voice", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }; if (set.on("nightsound")) voiceBar()
+                val t = clips.getOrNull(at)?.title; if (t != null && !behind) { val fixed = app.store.track(t, "d") == "soft"; head("Picture"); pick("Fix wrong colours", fixed) { app.store.track(t, "d", if (fixed) "" else "soft"); reload() } }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }
             }

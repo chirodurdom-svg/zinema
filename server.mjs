@@ -7,28 +7,41 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Library } from './lib/library.mjs';
 import { Media, parseSubs } from './lib/media.mjs';
+import { Genres } from './lib/genres.mjs';
+import { About } from './lib/about.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(fs.readFileSync(path.join(here, 'config.json'), 'utf8'));
-const port = +process.env.PORT || config.port, data = path.join(here, 'data'), pub = path.join(here, 'public');
+const port = +process.env.PORT || config.port, data = process.env.PORDA_DATA || path.join(here, 'data'), pub = path.join(here, 'public');
 const lib = new Library(config, data), media = new Media(data);
+if (process.env.PORDA_LAN === '0') config.lan = false;   // the Windows app: for this PC only
+lib.genres = new Genres([path.join(here, 'genres.tsv'), path.join(here, 'android/app/src/main/assets/genres.tsv')]);
+let tmdb = ''; for (const f of ['tmdb.txt', 'android/tmdb.txt']) try { tmdb ||= fs.readFileSync(path.join(here, f), 'utf8').split(/\s+/).find((x) => /^[a-f0-9]{32}$/.test(x)) || ''; } catch {}
+const about = new About(data, tmdb), kids = (l, o) => (o ? l.only(['animation', 'animation-1080p', ...(o === '2' ? ['anime'] : [])]) : l), chosen = (q) => Object.fromEntries(['y', 'r', 'd', 'nc', 'g', 'k'].map((k) => [k, q.get(k) || '']));
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
 
 const json = (res, body, code = 200) => { res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(body)); };
 const fail = (res, code, msg) => json(res, { error: msg }, code);
 const sendFile = (res, file, type, cache) => { res.writeHead(200, { 'Content-Type': type, 'Cache-Control': cache }); fs.createReadStream(file).on('error', () => res.destroy()).pipe(res); };
-const fileUrl = (id) => { const f = lib.files.get(id); return f && { ...f, url: lib.url(f.item.host, f.file.href) }; };
+/** Films the Windows app has downloaded: played from the disk. */
+let disk = {}, diskAt = 0; const onDisk = (id) => { const f = process.env.PORDA_LOCAL; if (!f) return ''; if (Date.now() - diskAt > 1500) { diskAt = Date.now(); try { disk = JSON.parse(fs.readFileSync(f, 'utf8')); } catch { disk = {}; } } return disk[id] && fs.existsSync(disk[id]) ? disk[id] : ''; };
+const fileUrl = (id) => { const f = lib.files.get(id); return f && { ...f, url: onDisk(id) || lib.url(f.item.host, f.file.href), disk: onDisk(id) }; };
 
 async function handle(req, res) {
   const u = new URL(req.url, 'http://x'), q = u.searchParams, [, a, b] = u.pathname.split('/');
+  if (a === 'intro.m4a') { const f = [path.join(here, 'intro.m4a'), path.join(here, 'android/app/src/main/assets/intro.m4a')].find((x) => fs.existsSync(x)); return f ? sendFile(res, f, 'audio/mp4', 'max-age=86400') : fail(res, 404, 'No tune'); }
   if (a === 'api') {
-    if (b === 'status') return json(res, { name: config.name, version: lib.version, titles: lib.items.size, syncing: lib.syncing, lastSync: lib.lastSync, fresh: lib.lastNew, errors: lib.errors, ffmpeg: media.ready, cats: lib.categories() });
-    if (b === 'home') return json(res, lib.home());
-    if (b === 'list') return json(res, lib.list({ cat: q.get('cat'), sub: q.get('sub'), sort: q.get('sort') || undefined, page: +q.get('page') || 0 }));
-    if (b === 'search') return json(res, lib.search(q.get('q') || '', q.get('cat'), Math.min(+q.get('limit') || 60, 300)));
+    const seen = kids(lib, q.get('only'));
+    if (b === 'status') return json(res, { name: config.name, version: lib.version, titles: seen.items.size, syncing: lib.syncing, lastSync: lib.lastSync, fresh: lib.lastNew, errors: lib.errors, ffmpeg: media.ready, cats: seen.categories() });
+    if (b === 'home') return json(res, seen.home());
+    if (b === 'list') return json(res, seen.list({ cat: q.get('cat'), sub: q.get('sub'), sort: q.get('sort') || undefined, page: +q.get('page') || 0, ...chosen(q) }));
+    if (b === 'genres') return json(res, lib.genres.page(seen));
+    if (b === 'random') return json(res, seen.random(q.get('cat'), chosen(q), q.get('like'), new Set((q.get('not') || '').split(','))));
+    if (b === 'about') { const i = lib.items.get(q.get('id')); return json(res, i ? await about.of(i) : {}); }
+    if (b === 'search') return json(res, seen.search(q.get('q') || '', q.get('cat'), Math.min(+q.get('limit') || 60, 300), chosen(q)));
     if (b === 'cards') return json(res, (q.get('ids') || '').split(',').slice(0, 200).map((i) => lib.items.get(i)).filter(Boolean).map((i) => lib.card(i)));
     const id = q.get('id');
-    if (b === 'item') { const d = lib.detail(id); return d ? json(res, d) : fail(res, 404, 'This title is no longer on the server.'); }
+    if (b === 'item') { const d = seen.detail(id); return d ? json(res, d) : fail(res, 404, 'This title is no longer on the server.'); }
     if (b === 'subs') { const s = media.sessions.get(id); return json(res, s ? { cues: s.cues.slice(+q.get('from') || 0), done: s.done, error: s.error } : { cues: [], done: false }); }
     if (b === 'subfile') { const s = lib.extSubs.get(id); if (!s) return fail(res, 404, 'No subtitle'); const r = await fetch(lib.url(s.host, s.href)); return json(res, parseSubs(Buffer.from(await r.arrayBuffer()))); }
     if (b === 'info' || b === 'keyframe') {
@@ -36,7 +49,7 @@ async function handle(req, res) {
       const info = await media.probe(f.url);
       if (b === 'keyframe') return json(res, { t: q.get('x') !== '1' && media.copies(info, q.get('hevc') === '1') ? await media.keyframe(f.url, info, +q.get('t') || 0) : +q.get('t') || 0 });
       const plain = /\.(mp4|m4v|webm)$/i.test(f.file.href) && media.copies(info, false) && (!info.audio[0] || ['aac', 'mp3', 'opus', 'vorbis'].includes(info.audio[0].codec));
-      return json(res, { ...info, direct: plain ? f.url : null });
+      return json(res, { ...info, direct: plain ? (f.disk ? '/disk/' + id : f.url) : null });
     }
     if (req.method === 'POST' && b === 'sync') { lib.sync().catch(() => {}); return json(res, { ok: true }); }
     if (req.method === 'POST' && b === 'played') { lib.played(id); return json(res, { ok: true }); }
@@ -59,9 +72,16 @@ async function handle(req, res) {
     res.writeHead(200, { 'Content-Type': 'application/zip', 'Content-Length': fs.statSync(f).size, 'Content-Disposition': 'attachment; filename="Zinema-Host.zip"', 'Cache-Control': 'no-store' });
     return void fs.createReadStream(f).on('error', () => res.destroy()).pipe(res);
   }
+  if (a === 'disk') {
+    const f = onDisk(b); if (!f) return fail(res, 404, 'This file is no longer on this PC.');
+    const n = fs.statSync(f).size, m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || ''), from = m ? (m[1] ? +m[1] : Math.max(0, n - +m[2])) : 0, to = m && m[1] && m[2] ? Math.min(+m[2], n - 1) : n - 1;
+    if (from >= n) { res.writeHead(416, { 'Content-Range': `bytes */${n}` }); return res.end(); }
+    res.writeHead(m ? 206 : 200, { 'Content-Type': /\.webm$/i.test(f) ? 'video/webm' : 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': to - from + 1, ...(m ? { 'Content-Range': `bytes ${from}-${to}/${n}` } : {}) });
+    return void pipeline(fs.createReadStream(f, { start: from, end: to }), res, () => {});
+  }
   if (a === 'file') {   // download: the untouched file, passed on so the browser saves it instead of playing it
     const f = fileUrl(b); if (!f) return fail(res, 404, 'This file is no longer on the server.');
-    const up = http.get(f.url, { headers: { 'User-Agent': 'Porda', ...(req.headers.range ? { Range: req.headers.range } : {}), ...(req.headers['if-range'] ? { 'If-Range': req.headers['if-range'] } : {}) } }, (r) => {
+    const up = http.get(lib.url(f.item.host, f.file.href), { headers: { 'User-Agent': 'Porda', ...(req.headers.range ? { Range: req.headers.range } : {}), ...(req.headers['if-range'] ? { 'If-Range': req.headers['if-range'] } : {}) } }, (r) => {
       if (r.statusCode >= 400 && r.statusCode !== 416) { r.resume(); return fail(res, 502, 'The media server did not send this file.'); }
       const h = { 'Content-Type': 'application/octet-stream', 'Accept-Ranges': 'bytes', 'Content-Disposition': `attachment; filename="${f.file.name.replace(/[^\x20-\x7e]|["\\]/g, '_')}"; filename*=UTF-8''${encodeURIComponent(f.file.name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())}` };
       for (const k of ['content-length', 'content-range', 'last-modified', 'etag']) if (r.headers[k]) h[k] = r.headers[k];
