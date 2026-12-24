@@ -12,7 +12,7 @@ import kotlin.concurrent.thread
 
 /** Looks for a newer version among the releases on GitHub, fetches it and hands it to Android to install. Android itself refuses a file that was not signed with the same key. */
 class Updates(private val context: Context) {
-    companion object { const val HOME = "https://github.com/chirodurdom-svg/zinema/releases/latest/download/" }
+    private val home = "https://github.com/${context.getString(R.string.repo)}/releases/latest/download/"
     @Volatile private var state = "idle"; @Volatile private var error = ""; @Volatile private var progress = 0
     @Volatile private var name = ""; @Volatile private var file = ""; @Volatile private var sum = ""; @Volatile private var size = 0L
     private val target = File(context.cacheDir, "update/Zinema.apk")
@@ -34,7 +34,7 @@ class Updates(private val context: Context) {
     private fun check() {
         state = "checking"
         try {
-            val c = Net.open(HOME + "version.json", 15000); val j = try { if (c.responseCode != 200) throw IOException("answer ${c.responseCode}"); JSONObject(c.inputStream.bufferedReader().use { it.readText() }) } finally { c.disconnect() }
+            val c = Net.open(home + "version.json", 15000); val j = try { if (c.responseCode != 200) throw IOException("answer ${c.responseCode}"); JSONObject(c.inputStream.bufferedReader().use { it.readText() }) } finally { c.disconnect() }
             prefs.edit().putLong("asked", System.currentTimeMillis()).apply()
             if (j.getLong("code") <= mine) { state = "none"; target.delete(); return }
             val a = j.getJSONObject(if (Build.VERSION.SDK_INT >= 23 && android.os.Process.is64Bit()) "arm64" else "arm")
@@ -47,7 +47,7 @@ class Updates(private val context: Context) {
     private fun load() {
         state = "loading"; progress = 0
         try {
-            target.parentFile!!.mkdirs(); val c = Net.open(HOME + file, 30000)
+            target.parentFile!!.mkdirs(); val c = Net.open(home + file, 30000)
             try {
                 if (c.responseCode != 200) throw IOException("answer ${c.responseCode}")
                 c.inputStream.use { i -> target.outputStream().use { o -> val b = ByteArray(65536); var n = 0L; while (true) { val k = i.read(b); if (k < 0) break; o.write(b, 0, k); n += k; if (size > 0) progress = (n * 100 / size).toInt().coerceAtMost(100) } } }

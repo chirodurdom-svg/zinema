@@ -19,13 +19,14 @@ class App : Application() {
     lateinit var updates: Updates; private set
     val ready = CountDownLatch(1)
     val isTv: Boolean by lazy { (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback") }
+    val version: String by lazy { try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" } }
     val crashFile: File get() = File(filesDir, "crash.txt")
 
     override fun onCreate() {
         super.onCreate()
         val usual = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            try { val w = StringWriter(); e.printStackTrace(PrintWriter(w)); crashFile.writeText("${getString(R.string.app_name)} ${BuildInfo.VERSION}, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n$w".take(12000)) } catch (x: Throwable) { }
+            try { val w = StringWriter(); e.printStackTrace(PrintWriter(w)); crashFile.writeText("${getString(R.string.app_name)} $version, Android ${android.os.Build.VERSION.RELEASE}, ${android.os.Build.MODEL}\n$w".take(12000)) } catch (x: Throwable) { }
             usual?.uncaughtException(t, e)
         }
         store = Store(File(filesDir, "progress.json"))
@@ -44,5 +45,4 @@ class App : Application() {
     }
 }
 
-object BuildInfo { const val VERSION = "1.5" }
 val Context.app: App get() = applicationContext as App

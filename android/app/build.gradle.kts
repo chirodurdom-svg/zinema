@@ -4,6 +4,9 @@ plugins { id("com.android.application") }
 
 val keys = Properties().apply { rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) } }
 
+// PUBLISH raises these two; nothing else in the code names a version.
+val version = Properties().apply { rootProject.file("version.properties").inputStream().use { load(it) } }
+
 android {
     namespace = "app.porda"
     compileSdk = 36
@@ -11,8 +14,9 @@ android {
         applicationId = "app.porda"
         minSdk = 24
         targetSdk = 34   // 35 would stop long downloads after six hours
-        versionCode = 6
-        versionName = "1.5"
+        versionCode = version.getProperty("code").trim().toInt()
+        versionName = version.getProperty("name").trim()
+        resValue("string", "repo", rootProject.file("repo.txt").readText().trim())
     }
     signingConfigs {
         create("own") {
@@ -28,6 +32,7 @@ android {
             signingConfig = signingConfigs.getByName("own")
         }
     }
+    buildFeatures { resValues = true }
     // One small APK for each kind of processor instead of a big one for all.
     splits { abi { isEnable = true; reset(); include("arm64-v8a", "armeabi-v7a"); isUniversalApk = false } }
     // The video engine is stored compressed: a smaller download.

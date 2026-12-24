@@ -1,0 +1,38 @@
+# For whoever changes this project, person or AI
+
+Zinema is a home film site (`server.mjs`, `lib/`, `public/`) and an Android app (`android/`) for local h5ai media servers. The app shows the same pages as the site: `public/` is packed into the APK, and `window.Native` in `public/app.js` tells the two apart.
+
+## Publishing an update
+
+Change the code, then run one command. It takes the next version number, builds, signs, commits, pushes and makes the GitHub release that phones look at:
+
+    powershell -ExecutionPolicy Bypass -File tools\publish.ps1 -Notes "What is new" -Yes
+
+Add `-DryRun` first to try everything without uploading. People double-click `PUBLISH.bat` instead. It needs `gh auth login` once on each PC, and gets Java and the Android SDK by itself.
+
+Publish only when the owner asked for it. Do not make releases by hand: phones need `version.json`, which the script writes.
+
+## Rules
+
+- `android/porda.jks` and `android/keystore.properties` are the signing key. Never commit, print, upload or replace them. With another key phones refuse the update.
+- Keep the application id `app.porda`, the preference names and the `porda.` storage keys. They are old names, but changing them loses people's history and downloads. The name people see is Zinema, never the old one.
+- Do not edit `android/version.properties` or `android/repo.txt`; the script does.
+- `android/app/src/main/assets/library/` is a starting list of titles and stays out of git. Without it the app still works, but its first start takes longer.
+- The media servers answer with an empty page when a request has no User-Agent.
+- The owner wants the app light, smooth and simple, with a red video player.
+
+## Where things are
+
+| | |
+|---|---|
+| Pages, themes, settings screens | `public/app.js`, `public/style.css` |
+| Website's own player | `public/player.js` |
+| App's player (libVLC) | `PlayerActivity.kt`, `SoundService.kt` |
+| Reading the servers, search, home rows | `Library.kt`, `Parse.kt` (the site has the same rules in `lib/`) |
+| Downloads | `Downloads.kt`, `Parts.kt`, `Places.kt` |
+| Updates | `Updates.kt` |
+| Opening animation | `Intro.kt` |
+
+Kotlin files are in `android/app/src/main/java/app/porda/`. Change a naming rule in both `Parse.kt` and `lib/parse.mjs`.
+
+Checks: `node --check public/app.js`, and in `android/`: `gradlew.bat :app:testDebugUnitTest --tests *PartsTest*` (needs the media servers).

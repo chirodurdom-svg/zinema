@@ -170,7 +170,7 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
-            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", BuildInfo.VERSION).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
+            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
         @JavascriptInterface fun update(): String = app.updates.json()
         @JavascriptInterface fun set(key: String, value: String) { app.settings[key] = value; if (key == "theme") runOnUiThread { paint() } }

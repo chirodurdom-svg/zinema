@@ -19,12 +19,16 @@ Needs [Node.js](https://nodejs.org) 20 or newer and [ffmpeg](https://ffmpeg.org)
 
 Then open http://localhost:4600. `config.json` holds the servers, the port, and whether other devices in the house may connect (`"lan": true`). On Windows, `host-kit/SETUP.bat` sets up a whole PC.
 
-## Building the app
+## Changing the app and publishing updates
 
-JDK 17, the Android SDK (platform 36) and Gradle 9.3.1:
+Double-click `PUBLISH.bat`. It builds, signs and uploads a new version; see [AGENTS.md](AGENTS.md).
+
+## Building the app by hand
+
+JDK 17 and the Android SDK (platform 36):
 
     cd android
-    gradle :app:assembleRelease
+    gradlew.bat :app:assembleRelease
 
 Signing needs `android/porda.jks` and `android/keystore.properties` (`password=...`) of your own. `gradle :app:testDebugUnitTest` checks the library against the servers and writes the starting list into the app.
 
