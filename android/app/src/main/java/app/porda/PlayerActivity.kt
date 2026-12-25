@@ -457,7 +457,7 @@ class PlayerActivity : Activity() {
         })
         line.addView(now); line.addView(bar, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(total); low.addView(line)
         // Along the bottom everything else: the film on the left, some seconds and the lock in the middle, the tools on the right.
-        val tools = FrameLayout(this); val left = pill(); val mid = pill(); val right = pill(); val step = set.int("skip")
+        val left = pill(); val mid = pill(); val right = pill(); val step = set.int("skip")
         prevButton = icon(R.drawable.prev, "Previous episode") { go(-1) }; left.addView(prevButton)
         playButton = icon(R.drawable.pause, "Play or pause", 52) { toggle() }; playButton.background = RippleDrawable(ColorStateList.valueOf(0x44FFFFFF), StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_focused), glass(0x80FFFFFF.toInt(), 32)); addState(intArrayOf(), glass(0x40FFFFFF, 32)) }, box(Color.WHITE, 32)); left.addView(playButton, LinearLayout.LayoutParams(dp(52), dp(52)).apply { leftMargin = dp(6); rightMargin = dp(6) })
         nextButton = icon(R.drawable.next, "Next episode") { go(1) }; left.addView(nextButton)
@@ -472,10 +472,8 @@ class PlayerActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature("android.software.picture_in_picture") && !app.isTv && set.on("bpip")) right.addView(icon(R.drawable.pip, "Picture in picture") { enterPip() })
         right.addView(icon(R.drawable.fit, "Screen size") { resize((fit + 1) % FITS.size) })
         for (x in listOf(left, mid)) if (x.childCount == 0) x.visibility = View.GONE
-        tools.addView(left, at(-2, -2, Gravity.START or Gravity.CENTER_VERTICAL)); tools.addView(mid, at(-2, -2, Gravity.CENTER))
-        // A small phone has no room for all of them beside each other: there the tools get a line of their own.
-        val small = resources.configuration.let { max(it.screenWidthDp, it.screenHeightDp) } < 180 + 2 * (52 * right.childCount + 24); lift = if (small) 54 else 0
-        if (small) low.addView(right, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.END; bottomMargin = dp(6) }) else tools.addView(right, at(-2, -2, Gravity.END or Gravity.CENTER_VERTICAL))
+        // How they stand depends on the room there really is, so it is measured, and again whenever it changes.
+        val tools = Tools(this, left, mid, right) { up -> val now = if (up > 0) (up / resources.displayMetrics.density).toInt() else 0; if (now != lift) { lift = now; main.post { (picture.layoutParams as FrameLayout.LayoutParams).bottomMargin = dp(124 + lift); picture.requestLayout() } } }
         low.addView(tools, LinearLayout.LayoutParams(-1, -2)); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
         picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = glass(PANEL, 12); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124 + lift) })

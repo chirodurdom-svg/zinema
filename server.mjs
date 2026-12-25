@@ -8,6 +8,7 @@ import { pipeline } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Library } from './lib/library.mjs';
 import { Media, parseSubs } from './lib/media.mjs';
+import { Hls } from './lib/hls.mjs';
 import { Genres } from './lib/genres.mjs';
 import { About } from './lib/about.mjs';
 import { Servers, Emby, Problem, look, signIn, sources, secretless, HOME } from './lib/servers.mjs';
@@ -17,6 +18,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const config = JSON.parse(fs.readFileSync(path.join(here, 'config.json'), 'utf8'));
 const port = +process.env.PORT || config.port, data = process.env.PORDA_DATA || path.join(here, 'data'), pub = path.join(here, 'public');
 const lib = new Library(config, data), media = new Media(data);
+const hls = new Hls(path.join(data, 'hls'), media), deep = (q) => ({ 1: true, 2: 'eight' })[q.get('hevc')] || false;
 if (process.env.PORDA_LAN === '0') config.lan = false;   // the Windows app: for this PC only
 // Added servers, each with a library of its own. Every browser chooses for itself with src=.
 fs.mkdirSync(data, { recursive: true }); const servers = new Servers(data, config), libs = new Map([[HOME, lib]]), tried = new Map();
@@ -50,12 +52,13 @@ async function handle(req, res) {
     if (b === 'cards') return json(res, (q.get('ids') || '').split(',').slice(0, 200).map((i) => seen.items.get(i)).filter(Boolean).map((i) => lib.card(i)));
     const id = q.get('id');
     if (b === 'item') { const l = seen.items.has(id) ? seen : q.get('only') ? null : home(id), d = l && (l.full ? await l.full(id) : l.detail(id)); if (d && l.id && sources.get(l.id)?.save === false) d.noload = true; return d ? json(res, d) : fail(res, 404, 'This title is no longer on the server.'); }
-    if (b === 'subs') { const s = media.sessions.get(id); return json(res, s ? { cues: s.cues.slice(+q.get('from') || 0), done: s.done, error: s.error } : { cues: [], done: false }); }
+    if (b === 'words') { const f = fileUrl(id); if (!f) return fail(res, 404, 'No film'); media.words(f.url, await media.probe(f.url), +q.get('s') || 0, +q.get('t') || 0, String(q.get('sid')).slice(0, 40)); return json(res, { ok: true }); }
+    if (b === 'subs') { const s = media.sessions.get(id); if (s) s.asked = Date.now(); return json(res, s ? { cues: s.cues.slice(+q.get('from') || 0), done: s.done, error: s.error } : { cues: [], done: false }); }
     if (b === 'subfile') { const s = [...libs.values()].map((l) => l.extSubs.get(id)).find(Boolean); if (!s) return fail(res, 404, 'No subtitle'); const r = await fetch(lib.url(s.host, s.href)); return json(res, parseSubs(Buffer.from(await r.arrayBuffer()))); }
     if (b === 'info' || b === 'keyframe') {
       const f = fileUrl(id); if (!f) return fail(res, 404, 'This file is no longer on the server.');
       const info = await media.probe(f.url);
-      if (b === 'keyframe') return json(res, { t: q.get('x') !== '1' && media.copies(info, q.get('hevc') === '1') ? await media.keyframe(f.url, info, +q.get('t') || 0) : +q.get('t') || 0 });
+      if (b === 'keyframe') return json(res, { t: q.get('x') !== '1' && media.copies(info, deep(q)) ? await media.keyframe(f.url, info, +q.get('t') || 0) : +q.get('t') || 0 });
       const plain = /\.(mp4|m4v|webm)$/i.test(f.file.name) && media.copies(info, false) && (!info.audio[0] || ['aac', 'mp3', 'opus', 'vorbis'].includes(info.audio[0].codec));
       return json(res, { ...info, direct: plain ? (f.disk ? '/disk/' + id : f.item.host[0] === '@' ? '/via/' + id : f.url) : null });
     }
@@ -74,11 +77,19 @@ async function handle(req, res) {
     if (req.method === 'POST' && b === 'played') { home(id)?.played(id); return json(res, { ok: true }); }
     return fail(res, 404, 'Unknown request');
   }
+  if (a === 'hls') {   // for iPhones: /hls/FILE/AUDIO/VIEWER/CLEAN/index.m3u8 and 0.ts, 1.ts ... beside it, see lib/hls.mjs
+    const [, , , audio = '0', sid = '', clean = '0', name = ''] = u.pathname.split('/'), f = fileUrl(b); if (!f) return fail(res, 404, 'This file is no longer on the server.');
+    const info = await media.probe(f.url); if (!info.video || !/^[\w-]{1,40}$/.test(sid)) return fail(res, 415, 'No video in this file.');
+    if (name === 'index.m3u8') { res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' }); return res.end(hls.list(info)); }
+    const n = /^(\d{1,5})\.ts$/.exec(name); if (!n) return fail(res, 404, 'Not here');
+    let p; try { p = await hls.part([b, audio, sid, clean].join('-'), f.url, info, +audio || 0, Math.min(100, +clean || 0), +n[1], () => res.destroyed); } catch (e) { return fail(res, 404, secretless(e.message)); }
+    if (res.destroyed) return; if (!p) return fail(res, 404, 'Moved on'); const size = fs.statSync(p).size; res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': size, 'Cache-Control': 'no-store' }); return void pipeline(fs.createReadStream(p), res, () => {});
+  }
   if (a === 'stream') {
     const f = fileUrl(b); if (!f) return fail(res, 404, 'This file is no longer on the server.');
     const info = await media.probe(f.url); if (!info.video) return fail(res, 415, 'No video in this file.');
     if (res.destroyed) return;
-    return media.stream(res, f.url, info, { start: +q.get('t') || 0, audio: +q.get('a') || 0, sub: q.has('s') ? +q.get('s') : -1, hevc: q.get('hevc') === '1', force: q.get('x') === '1', sid: q.get('sid') });
+    return media.stream(res, f.url, info, { start: +q.get('t') || 0, audio: +q.get('a') || 0, sub: q.has('s') ? +q.get('s') : -1, hevc: deep(q), force: q.get('x') === '1', sid: q.get('sid') });
   }
   if (a === 'app' || a === 'app-old') {   // the Android app, for installing on a phone in the house
     let f = ''; try { f = path.join(here, 'apk', path.basename(JSON.parse(fs.readFileSync(path.join(here, 'apk', 'version.json'), 'utf8'))[a === 'app' ? 'arm64' : 'arm'].file)); } catch {}

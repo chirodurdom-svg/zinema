@@ -1,4 +1,4 @@
-import { leaveRoom, openPlayer, esc, get as ask, clock } from '/player.js';
+import { leaveRoom, openPlayer, touchStart, esc, get as ask, clock } from '/player.js';
 import { native as web } from '/web.js';
 import { lens, everywhere as panes } from '/lens.js';
 import { intro } from '/intro.js';
@@ -575,11 +575,11 @@ function drawNav() {
   $('#back')?.classList.toggle('gone', at === '/' && !deep());
   document.querySelectorAll('.mine').forEach((m) => m.classList.toggle('on', at === m.getAttribute('href')));
 }
-if (native.shell) {   // in full screen the buttons of the window come down when the mouse touches the upper edge
+if (native.shell) {   // in full screen the buttons of the window come down when the mouse touches the upper edge on their side, the right half
   const r = document.createElement('div'), cross = '<path d="M6 6l12 12M18 6 6 18"/>'; r.id = 'ribbon'; r.inert = true; r.innerHTML = `<span>Zinema</span><button data-w="min" aria-label="Minimize">${pic('<path d="M6 12h12"/>')}</button><button data-w="unfull" aria-label="Leave full screen">${pic('<rect x="5" y="9" width="10" height="10" rx="1.5"/><path d="M9 9V5h10v10h-4"/>')}</button><button data-w="close" aria-label="Close">${pic(cross)}</button>`;
   document.body.append(r); let full = !!window.Shell.info().full; const show = (is) => { r.classList.toggle('show', is); r.inert = !is; if (is) $('span', r).textContent = document.title; };
   r.onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (w) { show(false); native.act(w); } }; addEventListener('fullchange', (e) => { full = e.detail; show(false); });
-  addEventListener('mousemove', (e) => { if (full && e.clientY <= 1) show(true); else if (e.clientY > 56) show(false); }, { capture: true, passive: true }); document.documentElement.addEventListener('mouseleave', (e) => { if (e.clientY > 2) show(false); });
+  addEventListener('mousemove', (e) => { if (full && e.clientY <= 1 && e.clientX >= innerWidth / 2) show(true); else if (e.clientY > 56 || e.clientX < innerWidth / 2) show(false); }, { capture: true, passive: true }); document.documentElement.addEventListener('mouseleave', (e) => { if (e.clientY > 2) show(false); });
 }
 if (native.shell) {   // a browser and a phone have a Back button of their own, a window has not
   const b = document.createElement('button'); b.id = 'back'; b.type = 'button'; b.setAttribute('aria-label', 'Back'); b.title = 'Back'; b.innerHTML = pic('<path d="m14.5 6-6 6 6 6"/>'); b.onclick = back; $('.bar').prepend(b);
@@ -611,7 +611,7 @@ document.addEventListener('click', (e) => {
   if (!WEB && u.startsWith('/watch/')) { const [, , id, fid = ''] = u.split('/'); native.play(id, fid); return; }
   if (u.startsWith('/watch/')) openFilm(u); else { q.blur(); nav(u); }
 });
-function openFilm(u) { behind = location.href; history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history.pushState({ in: 1, d: deep() + 1 }, '', u); render(); }
+function openFilm(u) { if (WEB) touchStart(); behind = location.href; history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history.pushState({ in: 1, d: deep() + 1 }, '', u); render(); }
 addEventListener('openfilm', (e) => openFilm(e.detail));
 // The browser saves the file itself; the app puts it in its own Downloads page.
 function fetchFile(title, file) {

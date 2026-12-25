@@ -29,6 +29,27 @@ class LookTest {
             File("build/look-opening-$name.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
+    /** The row of buttons on many widths of screen: nothing on top of another, nothing outside, one line wherever there is room. */
+    @Test fun bar() {
+        val app = RuntimeEnvironment.getApplication() as App; val p = Robolectric.buildActivity(PlayerActivity::class.java, PlayerActivity.stream(app, "none", "none")).setup().get(); Thread.sleep(300); shadowOf(Looper.getMainLooper()).idle()
+        fun view(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }.get(p) as View
+        for (n in listOf("prevButton", "nextButton", "listButton")) view(n).visibility = View.VISIBLE
+        view("trouble").visibility = View.GONE; view("spinner").visibility = View.GONE; val c = view("controls") as ViewGroup; (c.parent as ViewGroup).removeView(c); c.visibility = View.VISIBLE
+        fun find(v: View): Tools? = v as? Tools ?: (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
+        val tools = find(c)!!
+        for (dp in listOf(568, 640, 720, 780, 800, 842, 915, 1280)) {
+            val w = dp * 2; val h = 720
+            c.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY)); c.layout(0, 0, w, h)
+            val pills = (0 until tools.childCount).map { tools.getChildAt(it) }.filter { it.visibility != View.GONE }
+            val at = pills.map { android.graphics.RectF(it.left.toFloat(), it.top.toFloat(), it.left + it.width * it.scaleX, it.top + it.height * it.scaleY) }
+            println("bar $dp dp: scale ${pills[0].scaleX} " + at.joinToString { "${it.left.toInt()},${it.top.toInt()}-${it.right.toInt()},${it.bottom.toInt()}" } + " of ${tools.width} x ${tools.height}")
+            for (r in at) org.junit.Assert.assertTrue("$dp dp: outside", r.left >= -1 && r.right <= tools.width + 1 && r.top >= -1 && r.bottom <= tools.height + 1)
+            for (i in at.indices) for (j in i + 1 until at.size) org.junit.Assert.assertFalse("$dp dp: one on another", android.graphics.RectF.intersects(at[i], at[j]))
+            val oneLine = at.map { it.centerY() }.let { ys -> ys.max() - ys.min() < 3 }
+            if (dp >= 640) org.junit.Assert.assertTrue("$dp dp: should be one line", oneLine)
+            val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888); val cv = Canvas(b); cv.drawColor(0xFF31475E.toInt()); c.draw(cv); File("build/look-bar-$dp.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }
     @Test fun player() {
         val app = RuntimeEnvironment.getApplication() as App; val p = Robolectric.buildActivity(PlayerActivity::class.java, PlayerActivity.stream(app, "none", "none")).setup().get(); Thread.sleep(300); shadowOf(Looper.getMainLooper()).idle()
         fun f(n: String) = PlayerActivity::class.java.getDeclaredField(n).apply { isAccessible = true }

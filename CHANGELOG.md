@@ -1,5 +1,16 @@
 # Changes
 
+## 2.7.1
+**The player on any screen**
+- The buttons stay on one line on phones of every size: the room is measured, and they are drawn a little smaller where it is tight.
+- On the website, a new button turns the screen. On iPhone the player turns itself on its side.
+- On the website the play and pause button answers a press.
+- Windows, full screen: the window's buttons come down only when the mouse touches the upper edge on the right half.
+
+**The website on phones**
+- Films play on iPhones and iPads, in every browser.
+- On Android a touch shows and hides the controls instead of stopping the film, two touches on a side go ten seconds back or on, and films that a phone cannot show are made plainer by themselves.
+
 ## 2.7
 **Back**
 - The Windows app has a Back button at the top. Alt and the left arrow, or the side button of the mouse, do the same.
