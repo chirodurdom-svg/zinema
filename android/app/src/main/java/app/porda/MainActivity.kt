@@ -241,6 +241,7 @@ class MainActivity : Activity() {
             "remove" -> if (app.profiles.remove(a)) "" else "This profile is in use."
             "switch" -> if (app.profiles.switch(a, b)) { runOnUiThread { paint(); web?.loadUrl("$HOME/") }; "" } else "That is not the PIN."
             "pin" -> app.profiles.setPin(a, b)
+            "unpin" -> app.profiles.dropPin()
             else -> ""
         }
         /** Servers: "use" and "remove" with an id, "save" for the one that was just tried. */
@@ -317,5 +318,10 @@ class MainActivity : Activity() {
     override fun onDestroy() { app.updates.found = null; web?.let { frame.removeView(it); it.destroy() }; web = null; super.onDestroy() }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { intro?.let { it.leave(); return }; val w = web; if (w != null && w.canGoBack()) w.goBack() else @Suppress("DEPRECATION") super.onBackPressed() }
+    override fun onBackPressed() {
+        intro?.let { it.leave(); return }; val w = web ?: return leaveApp()
+        // The pages know the way: from a section of the bar it goes Home, not through every section seen before.
+        w.evaluateJavascript("window.zback?zback():null") { r -> if (r == "null" && w.canGoBack()) w.goBack() else if (r != "true") leaveApp() }
+    }
+    @Suppress("DEPRECATION") private fun leaveApp() { if (!isFinishing) super.onBackPressed() }
 }

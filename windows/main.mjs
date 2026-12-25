@@ -14,7 +14,7 @@ const site = packed ? path.join(process.resourcesPath, 'site') : path.join(here,
 const version = app.getVersion().replace(/^(\d+\.\d+)\.0$/, '$1');
 if (process.env.ZINEMA_DATA) app.setPath('userData', process.env.ZINEMA_DATA);   // only for trying things out beside a real one
 const data = app.getPath('userData'), keep = path.join(data, 'windows.json');
-let win = null, server = null, port = 0, state = { places: {}, downloads: [], folder: '', auto: true, skip: '', size: null };
+let win = null, server = null, port = 0, state = { places: {}, downloads: [], folder: '', auto: true, skip: '', size: null, many: 2, asked: 0, newest: '' };
 try { state = { ...state, ...JSON.parse(fs.readFileSync(keep, 'utf8')) }; } catch {}
 let saving = 0; const write = () => { clearTimeout(saving); saving = 0; try { fs.writeFileSync(keep + '.tmp', JSON.stringify(state)); fs.renameSync(keep + '.tmp', keep); } catch {} }, save = () => { saving ||= setTimeout(write, 1500); };
 
@@ -36,7 +36,7 @@ async function serve() {
 }
 const home = () => `http://localhost:${port}/`;
 
-// ---- downloads: two at a time, each can be paused and goes on where it was
+// ---- downloads: as many at a time as chosen in Settings, each can be paused and goes on where it was
 const list = () => state.downloads, live = new Map(), folder = () => state.folder || path.join(app.getPath('videos'), 'Zinema');
 const push = () => { win?.webContents.send('downloads', JSON.stringify(list().map(({ path: p, ...d }) => ({ ...d, speed: live.get(d.id)?.speed || 0 })).reverse())); const on = list().filter((d) => d.state === 'running'), all = on.reduce((n, d) => n + d.size, 0); win?.setProgressBar(on.length ? on.reduce((n, d) => n + d.got, 0) / (all || 1) : -1); };
 const local = () => { const o = {}; for (const d of list()) if (d.state === 'done') o[d.id] = d.path; try { fs.writeFileSync(path.join(data, 'local.json'), JSON.stringify(o)); } catch {} };
@@ -53,7 +53,7 @@ async function add(title, ids) {
   save(); next();
 }
 const space = () => { try { let d = folder(); while (!fs.existsSync(d) && path.dirname(d) !== d) d = path.dirname(d); const s = fs.statfsSync(d); return s.bavail * s.bsize; } catch { return Infinity; } };
-function next() { while (live.size < 2) { const d = list().find((x) => x.state === 'queued' && !live.has(x.id)); if (!d) break; fetchOne(d); } push(); }
+function next() { while (live.size < Math.min(5, Math.max(1, state.many || 2))) { const d = list().find((x) => x.state === 'queued' && !live.has(x.id)); if (!d) break; fetchOne(d); } push(); }
 function fetchOne(d, tries = 0) {
   const part = d.path + '.part', job = { stop: false, speed: 0, req: null }; live.set(d.id, job); d.state = 'running'; d.error = '';
   const done = (st, err = '') => { if (job.over) return; job.over = true; live.delete(d.id); if (list().includes(d)) { d.state = st; d.error = err; } if (st === 'done') local(); save(); next(); };
@@ -94,11 +94,13 @@ const tell = (o) => { up = { ...up, ...o }; win?.webContents.send('update', JSON
 async function look(quiet) {
   if (['checking', 'loading'].includes(up.state)) return; tell({ state: 'checking' });
   try {
-    const r = await fetch(from + 'version.json', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); if (!r.ok) throw 0; const j = await r.json();
+    const r = await fetch(from + 'version.json', { signal: AbortSignal.timeout(15000), cache: 'no-store' }); if (!r.ok) throw 0; const j = await r.json(); state.asked = Date.now(); state.newest = String(j.name); save();
     if (!j.exe || !newer(j.name, version)) return tell({ state: 'none' }); if (!/^[A-Za-z0-9.-]+\.exe$/.test(j.exe.file)) throw 0;
     news = j.exe; tell({ state: 'available', name: j.name, size: j.exe.size });
   } catch { tell(quiet ? { state: 'idle' } : { state: 'failed', error: 'Could not reach GitHub. Is the internet on?' }); }
 }
+/** By itself once a day; a version that is known already is offered at every start. */
+function daily() { if (!state.auto || ['available', 'ready', 'loading'].includes(up.state)) return; if ((state.newest && newer(state.newest, version)) || Date.now() - (state.asked || 0) > 864e5) look(true); }
 async function load() {
   tell({ state: 'loading', progress: 0 }); const f = path.join(app.getPath('temp'), news.file);
   try {
@@ -111,29 +113,39 @@ async function load() {
 function install() { write(); spawn(path.join(app.getPath('temp'), news.file), ['--updated', '/S', '--force-run'], { detached: true, stdio: 'ignore' }).unref(); setTimeout(() => app.quit(), 300); }
 
 // ---- what the pages may ask for
-ipcMain.on('info', (e) => { e.returnValue = JSON.stringify({ version, folder: folder(), free: space(), downloads: JSON.stringify(list().map(({ path: p, ...d }) => ({ ...d, speed: 0 })).reverse()), update: JSON.stringify({ ...up, ask: false }) }); });
+ipcMain.on('info', (e) => { e.returnValue = JSON.stringify({ version, folder: folder(), free: space(), full: !!win?.isFullScreen(), downloads: JSON.stringify(list().map(({ path: p, ...d }) => ({ ...d, speed: 0 })).reverse()), update: JSON.stringify({ ...up, ask: false }) }); });
 ipcMain.on('add', (e, title, ids) => { if (typeof title === 'string' && Array.isArray(ids)) add(title, ids.map(String)); });
 ipcMain.on('download', (e, what, id) => control(String(what), String(id)));
 ipcMain.on('act', async (e, what) => {
   if (what === 'update') { if (up.state === 'available') load(); else if (up.state === 'ready') install(); else look(); }
   if (what === 'skipupdate' && up.name) { state.skip = up.name; save(); tell({}); }
   if (what === 'auto0' || what === 'auto1') { state.auto = what === 'auto1'; save(); }
+  if (/^many[1-5]$/.test(what)) { state.many = +what[4]; save(); next(); }
+  if (what === 'play1' && was === null) was = win.isFullScreen();   // a film stays inside a small window; the size it had comes back when the film is closed
+  if (what === 'play0') { if (was === false && win.isFullScreen()) full(false); was = null; }
+  if (what === 'togglefull') full(!win.isFullScreen()); if (what === 'unfull') full(false); if (what === 'min') win.minimize(); if (what === 'close') win.close();
   if (what === 'folder') { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: folder() }); if (!r.canceled) { state.folder = r.filePaths[0]; save(); win.webContents.send('settings', JSON.stringify({ folder: folder(), free: space() })); } }
 });
 
+// Maximized means full screen here. The buttons of the window are then drawn by the page, at the upper edge.
+let was = null, leaving = 0;
+function full(on) { if (on) return win.setFullScreen(true); leaving = Date.now(); win.setFullScreen(false); }
 async function start() {
   const z = state.size || { width: 1280, height: 820 };
-  win = new BrowserWindow({ ...z, minWidth: 380, minHeight: 560, show: false, backgroundColor: '#0c0f14', title: `Zinema ${version}`, icon: path.join(here, 'build', 'icon.ico'), autoHideMenuBar: true, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false } });
-  if (state.max) win.maximize(); win.once('ready-to-show', () => win.show());
-  win.on('page-title-updated', (e, t) => { e.preventDefault(); win.setTitle(t.replace(/ – Zinema$/, '') === 'Zinema' ? `Zinema ${version}` : `${t} ${version}`); });
-  win.on('close', () => { state.max = win.isMaximized(); if (!state.max) state.size = win.getNormalBounds(); write(); });
+  win = new BrowserWindow({ ...z, minWidth: 380, minHeight: 560, show: false, backgroundColor: '#0c0f14', title: `Zinema version ${version}`, icon: path.join(here, 'build', 'icon.ico'), autoHideMenuBar: true, webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false } });
+  if (state.max) win.setFullScreen(true); win.once('ready-to-show', () => win.show());
+  win.on('page-title-updated', (e, t) => { e.preventDefault(); win.setTitle(`${t} version ${version}`); });
+  win.on('maximize', () => { if (Date.now() - leaving > 800) setImmediate(() => full(true)); });
+  win.on('enter-full-screen', () => win.webContents.send('full', true));
+  win.on('leave-full-screen', () => { leaving = Date.now(); if (win.isMaximized()) win.unmaximize(); win.webContents.send('full', false); });
+  win.on('close', () => { state.max = win.isFullScreen() && was !== false; if (!state.max) state.size = win.getNormalBounds(); write(); });
   // Only the own pages are shown here; a link to anywhere else opens in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(home())) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
-  win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); } if (i.type === 'keyDown' && i.key === 'F5') win.webContents.reload(); });
+  win.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown' && i.key === 'F11') { full(!win.isFullScreen()); e.preventDefault(); } if (i.type === 'keyDown' && i.key === 'F5') win.webContents.reload(); });
   try { await serve(); await win.loadURL(home()); } catch (e) { dialog.showErrorBox('Zinema did not start', String(e.message || e)); return app.quit(); }
   for (const d of list()) if (d.state === 'running') d.state = 'queued'; local(); next();
-  if (state.auto) { setTimeout(() => look(true), 4000); setInterval(() => look(true), 6 * 3600e3); }
+  setTimeout(daily, 4000); setInterval(daily, 3600e3);
 }
 app.whenReady().then(start); app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { app.quitting = true; for (const [id, j] of live) { j.stop = true; const d = list().find((x) => x.id === id); if (d) d.state = 'running'; j.req?.destroy(); } write(); server?.kill(); });

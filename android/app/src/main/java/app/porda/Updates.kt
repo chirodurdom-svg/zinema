@@ -25,12 +25,12 @@ class Updates(private val context: Context) {
     /** The cross on the message: this version is not offered again, the next one is. Settings still has it. */
     fun skip() { if (state != "loading" && code > 0) prefs.edit().putLong("skip", code).apply() }
 
-    /** When the app opens or comes back: at most twice a day, unless a newer version is already known. Silent when there is no internet. */
+    /** When the app opens or comes back: at most once a day, unless a newer version is already known. Silent when there is no internet. */
     fun auto() {
         if (!context.app.settings.on("autoupdate")) return
         if (state == "available" || state == "ready") { found?.invoke(); return }
         if (state != "idle" && state != "none") return
-        if (prefs.getLong("newest", 0) <= mine && System.currentTimeMillis() - prefs.getLong("asked", 0) < 12 * 3_600_000L) return
+        if (prefs.getLong("newest", 0) <= mine && System.currentTimeMillis() - prefs.getLong("asked", 0) < 24 * 3_600_000L) return
         state = "checking"
         thread(name = "update") { check(); if (state == "available" || state == "ready") found?.invoke() else if (state == "failed") state = "idle" }
     }

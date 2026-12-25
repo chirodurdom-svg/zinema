@@ -1,5 +1,40 @@
 # Changes
 
+## 2.7
+**Back**
+- The Windows app has a Back button at the top. Alt and the left arrow, or the side button of the mouse, do the same.
+- Back goes step by step from a film to its list, and from a section straight to Home, not through every section you looked at. The Back button of the phone does the same.
+
+**Glass**
+- Every button, box and menu is glass now, on the phone too: all clear or all blurred, as chosen in Settings, App, Glass effect.
+- Auto takes blur glass by itself on a device that cannot keep up.
+
+**Looks**
+- Movies, Series, Genre and every other list take the colours of the films you are looking at, like Home does.
+- Twelve new characters to choose as your avatar, drawn for Zinema. They blink.
+
+**Player**
+- A bar at the right edge shows the volume while you change it.
+- Volume above 100% is one switch in Settings: up to 150% when on, 100% when off.
+- Back and forward are round arrows with the seconds inside.
+- Every film starts with the best fit and at normal speed. What you choose stays while you go through the episodes.
+- Only Back, the name and the three dots are at the top. Everything else is below, on glass: previous, play and next on the left, ten seconds back and on with the lock between them in the middle, the tools on the right.
+- Windows and website: seeking and volume with the keyboard leave the controls hidden.
+
+**Windows app**
+- Maximize means the whole screen. The buttons to minimize, restore and close come down when the mouse touches the upper edge.
+- A film opens inside the window as it is; its full screen button fills the screen.
+
+**Settings**
+- The PIN has 4 digits, and can be removed.
+- Downloads: choose how many run at the same time, from 1 to 5. The others wait in line, and the next one starts when one is done.
+- Smart download, for series: while you watch an episode you downloaded, the next one downloads by itself. It is off at first; switch it on in Settings, Downloads, or in the player.
+- The very first start asks for your server. After that Zinema only asks when that one is out of reach and another one answers.
+- Shorter lists: lock, screen size and More are always in the player. New uploads are looked for by themselves, and a new version once a day.
+
+**Fixed**
+- The chosen button in Downloads, in the seasons of a series and in other lists turned dark, so that its text could not be read.
+
 ## 2.6
 **Other servers**
 - Zinema can now read Emby servers too, next to DhakaFlix: films, seasons, posters, stories, subtitles and downloads, where the server allows them. Jellyfin is built alike and should work, but has not been tried yet.

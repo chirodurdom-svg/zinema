@@ -48,6 +48,13 @@ class EmbyTest {
         val g = JSONObject(l.list("", "", "title", 0, Library.Filter(genre = 27))); assertEquals(1, g.getInt("total")); val a = JSONObject(app.about.of(t["Quiet River"]!!)); assertEquals(7.4, a.getDouble("rating"), 0.01); assertEquals("Test Director", a.getString("by")); assertEquals("Boatman", a.getJSONArray("cast").getJSONObject(0).getString("as"))
         l.only = setOf("animation"); assertEquals("a child sees only animation", listOf("Paper Moon Cat"), l.shown.titles.map { it.title }); l.only = null
 
+        // Smart download: only for a series, only after an episode that is on the phone, one at a time
+        val d = app.downloads; val show = t["Harbour Lights"]!!.id; assertEquals("+1", d.addAll(show, listOf(w[0].id))); app.settings["smart"] = "1"; assertEquals("not downloaded yet", "", d.smart(show, w[0].id))
+        d.find(w[0].id)!!.state = "done"; app.settings["smart"] = "0"; assertEquals("off", "", d.smart(show, w[0].id)); assertNull(d.find(w[1].id)); app.settings["smart"] = "1"
+        assertEquals("Season 1 Episode 2", d.smart(show, w[0].id)); assertEquals("queued", d.find(w[1].id)!!.state); assertEquals("once", "", d.smart(show, w[0].id)); assertNull(d.find(w[2].id))
+        assertEquals("+1", d.addAll(show, listOf(w[4].id))); d.find(w[4].id)!!.state = "done"; assertEquals("the last one", "", d.smart(show, w[4].id))
+        assertEquals("+1", d.addAll(q.id, listOf(v.id))); d.find(v.id)!!.state = "done"; assertEquals("a film", "", d.smart(q.id, v.id)); for (x in listOf(w[0], w[1], w[4], v)) d.delete(x.id)
+
         // a download remembers the server, not the pass
         val kept = Servers.keep(q.host, v.href); assertFalse(kept.contains(s.token)); assertEquals(206, code(Servers.resolve(kept), "bytes=0-9").first)
         val o = JSONObject(app.servers.json()).getJSONArray("servers"); assertEquals(2, o.length()); assertTrue(o.getJSONObject(1).getBoolean("on")); assertTrue(o.getJSONObject(1).getBoolean("now"))

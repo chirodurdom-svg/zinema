@@ -4,9 +4,9 @@ const shell = window.Shell || null;
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem('porda.' + k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem('porda.' + k, JSON.stringify(v)); } catch {} }, drop = (k) => localStorage.removeItem('porda.' + k);
 const OWN = { progress: {}, eps: {}, at: {}, list: [], watched: [], searches: [], tracks: {} }, PERSONAL = ['name', 'avatar', 'theme'];
 const PLAYER = { autonext: '1', fit: '0', speed: '1', skip: '10', audio: '', timeleft: '0', nightsound: '0', voicelevel: '60', boost: '1', bmute: '1', block: '1', bskip: '1', baudio: '1', bsubs: '1', bfit: '1', bmore: '1', bpip: '1', preview: '1', bsleep: '1', blist: '1', suboff: '0', subs: '', subsize: '100', subcolor: 'FFFFFF', subpos: '0', subback: '0', subedge: 'shadow' };
-const OTHER = { theme: 'light', avatar: '0', name: '', glass: 'auto', hidewatched: '0', kidsanime: '0', autoupdate: '1', introsound: '1' };
+const OTHER = { theme: 'light', avatar: '0', name: '', glass: 'auto', hidewatched: '0', kidsanime: '0', autoupdate: '1', introsound: '1', parallel: '2', smart: '0' };
 /** Rows of the Settings pages that only mean something on a phone. */
-const PHONE = ['pip', 'background', 'audiosync', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'connections', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? ['github'] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
+const PHONE = ['pip', 'background', 'audiosync', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? ['github'] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
 const who = () => read('people', { now: 'main', all: [{ id: 'main', kids: false }], pin: '' }), key = (k, p = who().now) => (p === 'main' ? k : p + ':' + k);
 const event = (n, detail) => dispatchEvent(new CustomEvent(n, { detail }));
 /** Keeps a child out, not a thief: whoever can open the browser's own tools can read everything here anyway. */
@@ -22,7 +22,7 @@ export const native = {
   forget(id) { for (const k of ['progress']) { const o = read(key(k), {}); delete o[id]; write(key(k), o); } write(key('watched'), read(key('watched'), []).filter((x) => x !== id)); },
   track(title, kind, v) { const t = read(key('tracks'), {}); if (v === undefined) return t[title]?.[kind]; (t[title] ??= {})[kind] = v; write(key('tracks'), t); },
   setting, settings: () => JSON.stringify({ ...Object.fromEntries([...Object.keys(PLAYER), ...Object.keys(OTHER)].map((k) => [k, setting(k)])), place: 'folder', places: shell ? [{ id: 'folder', name: shell.info().folder, free: shell.info().free }] : [], free: shell ? shell.info().free : -1, wifi: false, pictures: 0, version: shell ? shell.info().version : '' }),
-  set(k, v) { write(PERSONAL.includes(k) ? key('set.' + k) : 'set.' + k, v); if (k === 'autoupdate') shell?.act('auto' + v); },
+  set(k, v) { write(PERSONAL.includes(k) ? key('set.' + k) : 'set.' + k, v); if (k === 'autoupdate') shell?.act('auto' + v); if (k === 'parallel') shell?.act('many' + v); },
   profiles() { const w = who(), me = w.all.find((x) => x.id === w.now) || w.all[0]; return JSON.stringify({ now: me.id, kids: me.kids, pin: !!w.pin, all: w.all.map((x) => ({ ...x, name: setting('name', x.id), avatar: setting('avatar', x.id) })) }); },
   person(what, a, b) {
     const w = who(), me = w.all.find((x) => x.id === w.now);
@@ -30,7 +30,8 @@ export const native = {
     if (me.kids) return 'Not in a kids profile';
     if (what === 'add') { if (a === '1' && !w.pin) return 'Set a PIN first'; if (w.all.length > 7) return 'Eight profiles are the most'; const id = 'p' + Date.now().toString(36); w.all.push({ id, kids: a === '1' }); write('people', w); write(id + ':set.name', b); write(id + ':set.avatar', String((w.all.length * 5) % 12)); }
     if (what === 'remove') { w.all = w.all.filter((x) => x.id !== a); write('people', w); Object.keys(localStorage).filter((k) => k.startsWith(`porda.${a}:`)).forEach((k) => localStorage.removeItem(k)); }
-    if (what === 'pin') { if (w.pin && seal(a) !== w.pin) return 'That is not the current PIN'; if (!/^\d{4,8}$/.test(b)) return 'A PIN has 4 to 8 digits'; w.pin = seal(b); write('people', w); }
+    if (what === 'unpin') { w.pin = ''; write('people', w); }
+    if (what === 'pin') { if (w.pin && seal(a) !== w.pin) return 'That is not the current PIN'; if (!/^\d{4}$/.test(b)) return 'A PIN has 4 digits'; w.pin = seal(b); write('people', w); }
     return '';
   },
   /** The server this browser looks at; empty is the one of the house. */
@@ -42,6 +43,7 @@ export const native = {
     if (what === 'remove') { await post('/api/server-remove', { id }); if (native.src() === id) { drop('src'); location.assign('/'); } } return '';
   },
   serverTry: async (url, user, pass) => (await fetch('/api/server-try', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, user, pass }) })).json(),
+  kid: () => { const w = who(); return !!w.all.find((x) => x.id === w.now)?.kids; },
   /** What a kids profile may see, as the server wants it. */
   only() { const w = who(); return w.all.find((x) => x.id === w.now)?.kids ? (setting('kidsanime') === '1' ? '2' : '1') : ''; },
   picture: () => photo, face: (id) => read(key('photo', id || who().now), ''),
@@ -58,6 +60,11 @@ export const native = {
     if (shell) return shell.add(title, l);
     l.forEach((f, n) => setTimeout(() => { const a = document.createElement('a'); a.href = '/file/' + f; a.download = ''; document.body.append(a); a.click(); a.remove(); }, n * 700)); return '+' + l.length;
   },
+  /** Smart download: is this file on the PC, and does the next one still have to come? @return 'yes' once it is in the line */
+  smart(title, file, next) {
+    const l = JSON.parse(native.downloads()); if (setting('smart') !== '1' || !next || !l.some((d) => d.id === file && d.state === 'done')) return '';
+    if (l.some((d) => d.id === next)) return 'had'; shell.add(title, [next]); return 'yes';
+  },
   update: () => (shell ? shell.update() : '{"state":"idle","ask":false}'),
   act(what) {
     if (what === 'photo') pick('image/*', (f) => { const r = new FileReader(); r.onload = () => { photo = r.result; event('photopicked'); }; r.readAsDataURL(f); });
@@ -67,7 +74,7 @@ export const native = {
     if (what === 'backup') { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify({ zinema: 'web', data: Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('porda.'))) })], { type: 'application/json' })); a.download = 'zinema-backup.json'; a.click(); }
     if (what === 'restore') pick('.json,application/json', async (f) => { try { const j = JSON.parse(await f.text()); if (j.zinema !== 'web' || !j.data) throw 0; Object.keys(localStorage).filter((k) => k.startsWith('porda.')).forEach((k) => localStorage.removeItem(k)); for (const [k, v] of Object.entries(j.data)) if (k.startsWith('porda.')) localStorage.setItem(k, v); location.assign('/'); } catch { alert('This is not a backup of this website.'); } });
     if (what === 'voice' && window.webkitSpeechRecognition) { const r = new webkitSpeechRecognition(); r.lang = navigator.language; r.onresult = (e) => event('voice', e.results[0][0].transcript); try { r.start(); } catch {} }
-    if (['update', 'skipupdate', 'folder'].includes(what)) shell?.act(what);
+    if (['update', 'skipupdate', 'folder', 'play1', 'play0', 'togglefull', 'min', 'unfull', 'close'].includes(what)) shell?.act(what);
   },
   voice: !shell && !!window.webkitSpeechRecognition && window.isSecureContext,
 };

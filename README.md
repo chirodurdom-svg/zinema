@@ -49,8 +49,9 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 Every shortcut and every button can be switched off in **Settings, Player**.
 
 **Downloads**
-- Up to 16 connections at once, with pause and resume; deleting has Undo, then removes the file for good
+- Up to five downloads at the same time, with pause and resume; deleting has Undo, then removes the file for good
 - Kept on the phone, on a memory card or in a folder of your own
+- Smart download: while you watch a downloaded episode, the next one comes by itself (off at first)
 - Whole seasons with one button, at night if you like, and new episodes by themselves
 - Wi-Fi only, unless you allow mobile data
 

@@ -47,10 +47,12 @@ class Profiles(private val context: Context, private val settings: Settings) {
     fun setPin(old: String, new: String): String {
         if (current.kids) return "Leave the kids profile first."
         if (hasPin && !right(old)) return "That is not the PIN."
-        if (!new.matches(Regex("\\d{4,8}"))) return "Use 4 to 8 digits."
+        if (!new.matches(Regex("\\d{4}"))) return "A PIN has 4 digits."
         val salt = ByteArray(12).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         p.edit().putString("salt", salt).putString("pin", mix(new, salt)).apply(); return ""
     }
+    /** From a profile that is not a kids one: whoever is there has no need of the PIN. */
+    fun dropPin(): String { if (current.kids) return "Leave the kids profile first."; forgetPin(); return "" }
     /** After the owner proved it with the phone's own lock. */
     fun forgetPin() { p.edit().remove("pin").remove("salt").apply(); wrong = 0; until = 0 }
 

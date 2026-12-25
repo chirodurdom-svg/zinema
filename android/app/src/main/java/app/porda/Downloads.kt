@@ -35,7 +35,7 @@ class Download(val id: String, val title: String, val name: String, val label: S
     @Volatile var now = false
 }
 
-/** The list of downloads. [DownloadService] does the fetching, one file at a time. */
+/** The list of downloads. [DownloadService] does the fetching, as many files at a time as chosen in Settings. */
 class Downloads(private val context: Context) {
     private val store = File(context.filesDir, "downloads.json")
     private val all = ArrayList<Download>()
@@ -96,6 +96,14 @@ class Downloads(private val context: Context) {
     }
     @Synchronized fun find(id: String): Download? = all.firstOrNull { it.id == id }
     @Synchronized fun next(): Download? = all.firstOrNull { it.state == "running" } ?: all.firstOrNull { it.state == "queued" && (it.now || due()) }
+    /** What a worker of the service has in hand; no other one takes it. */
+    private val taken = HashSet<String>()
+    private fun ready() = all.filter { it.id !in taken && (it.state == "running" || (it.state == "queued" && (it.now || due()))) }
+    @Synchronized fun take(): Download? = ready().let { l -> l.firstOrNull { it.state == "running" } ?: l.firstOrNull() }?.also { taken.add(it.id) }
+    @Synchronized fun letGo(d: Download) { taken.remove(d.id) }
+    @Synchronized fun toDo(): Int = ready().size
+    @Synchronized fun running(): List<Download> = all.filter { it.state == "running" }
+    fun most(): Int = context.app.settings.int("parallel").coerceIn(1, 5)
     /** From one to seven at night, when that is chosen in Settings. */
     fun due(at: Calendar = Calendar.getInstance()): Boolean = !context.app.settings.on("night") || at.get(Calendar.HOUR_OF_DAY) in 1..6
     fun untilNight(at: Calendar = Calendar.getInstance()): Long = (at.clone() as Calendar).let { c -> c.set(Calendar.HOUR_OF_DAY, 1); c.set(Calendar.MINUTE, 0); c.set(Calendar.SECOND, 5); if (!c.after(at)) c.add(Calendar.DAY_OF_MONTH, 1); c.timeInMillis - at.timeInMillis }
@@ -143,6 +151,16 @@ class Downloads(private val context: Context) {
         }
         save(); start(); return "+$n"
     }
+    /** Smart download: the episode after one that is on the phone and being watched joins the line.
+     *  @return its name when it was added just now, empty when there is nothing to do, null when the server did not answer */
+    fun smart(title: String, id: String): String? {
+        if (!context.app.settings.on("smart") || find(id)?.state != "done") return ""
+        val t = context.app.library.state.byId[title] ?: return null; if (!t.show) return ""
+        val files = (try { context.app.library.detail(title)?.files } catch (e: IOException) { null }) ?: return null
+        val n = files.getOrNull(files.indexOfFirst { it.id == id }.also { if (it < 0) return "" } + 1) ?: return ""
+        if (find(n.id) != null) return ""   // there already, in the line, or paused on purpose
+        return if (addAll(title, listOf(n.id)).startsWith("+")) n.label else ""
+    }
     /** The download was still writing when it was deleted: now that it has let go, the file goes too. */
     fun gone(d: Download) = remove(d.file)
     fun pause(id: String) { find(id)?.let { if (it.state != "done") { it.state = "paused"; it.speed = 0; save(); ring() } } }
@@ -168,7 +186,7 @@ class Downloads(private val context: Context) {
 }
 
 class DownloadService : Service() {
-    private var worker: Thread? = null
+    private val workers = HashSet<Thread>()
     @Volatile private var stopped = false
     @Volatile private var lastStart = 0
     override fun onBind(i: Intent?): IBinder? = null
@@ -177,17 +195,24 @@ class DownloadService : Service() {
         lastStart = id
         val n = note(app.downloads.next())
         try { if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, n) } catch (e: Exception) { stopSelf(); return START_NOT_STICKY }
-        synchronized(this) { if (worker?.isAlive != true) worker = thread(name = "download") { work() } }
+        crew(true)
         return START_NOT_STICKY
     }
 
+    /** One worker for each file, up to the number in Settings. */
+    private fun crew(always: Boolean = false) = synchronized(this) {
+        val list = app.downloads; var more = minOf(list.toDo(), list.most() - workers.size); if (always && workers.isEmpty()) more = maxOf(1, more)
+        repeat(maxOf(0, more)) { val t = thread(start = false, name = "download") { work() }; workers.add(t); t.start() }
+    }
+
     private fun note(d: Download?): Notification {
+        val all = app.downloads.running(); val many = d != null && all.size > 1
         val m = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val b = if (Build.VERSION.SDK_INT >= 26) { m.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW)); Notification.Builder(this, "downloads") } else @Suppress("DEPRECATION") Notification.Builder(this)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).putExtra("page", "downloads"), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val got = d?.got ?: 0; val p = if (d != null && d.size > 0) (got * 100 / d.size).toInt() else 0
-        return b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(d?.let { listOf(it.name, it.label).filter { x -> x.isNotEmpty() }.joinToString(", ") } ?: "Downloads")
-            .setContentText(if (d == null) (if (app.downloads.held()) "Waits until 1:00 at night" else "") else "$p%" + (if (d.speed > 0) ", %.1f MB/s".format(d.speed / 1e6) else "")).setProgress(if (d == null) 0 else 100, p, d != null && d.size == 0L).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
+        val size = if (many) all.sumOf { it.size } else d?.size ?: 0; val got = if (many) all.sumOf { it.got } else d?.got ?: 0; val speed = if (many) all.sumOf { it.speed.toDouble() } else (d?.speed ?: 0).toDouble(); val p = if (size > 0) (got * 100 / size).toInt() else 0
+        return b.setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle(if (many) "${all.size} downloads" else d?.let { listOf(it.name, it.label).filter { x -> x.isNotEmpty() }.joinToString(", ") } ?: "Downloads")
+            .setContentText(if (d == null) (if (app.downloads.held()) "Waits until 1:00 at night" else "") else "$p%" + (if (speed > 0) ", %.1f MB/s".format(speed / 1e6) else "")).setProgress(if (d == null) 0 else 100, p, d != null && size == 0L).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open).build()
     }
 
     private fun work() {
@@ -196,14 +221,16 @@ class DownloadService : Service() {
         @Suppress("DEPRECATION") val wifi = (applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager)?.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "porda:download")?.apply { setReferenceCounted(false) }
         try {
             while (!stopped) {
-                val d = list.next()
+                if (synchronized(this) { workers.size > list.most() }) break   // fewer at a time were chosen meanwhile
+                val d = list.take()
                 if (d == null) {
-                    if (!list.held()) break
+                    if (!list.held() || synchronized(this) { workers.size > 1 }) break
                     // Waits for the night without keeping the phone awake; an alarm wakes it at one o'clock.
                     if (wake.isHeld) wake.release(); try { if (wifi?.isHeld == true) wifi.release() } catch (e: Exception) { }
                     val ms = list.untilNight(); NightAlarm.set(this, ms); (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(1, note(null)); list.rest(ms + 1000); continue
                 }
-                wake.acquire(6 * 3_600_000L); try { wifi?.acquire() } catch (e: Exception) { }
+                try {
+                crew(); wake.acquire(6 * 3_600_000L); try { wifi?.acquire() } catch (e: Exception) { }
                 d.state = "running"; d.error = ""; list.save()
                 var fails = 0; var seen = d.got
                 while (d.state == "running" && !stopped) try {
@@ -220,12 +247,14 @@ class DownloadService : Service() {
                     if (++fails > 8) { d.error = "The media server did not answer. Tap Resume on your home Wi-Fi."; d.state = "failed" } else { d.speed = 0; list.rest(minOf(30_000L, 1500L * fails * fails)) }
                 }
                 d.speed = 0; if (stopped && d.state == "running") d.state = "paused"
+                } finally { list.letGo(d) }
                 list.save()
             }
         } catch (e: InterruptedException) { } finally {
             if (wake.isHeld) wake.release(); try { if (wifi?.isHeld == true) wifi.release() } catch (e: Exception) { }
-            synchronized(this) { worker = null }
-            if (!stopped && (list.next() != null || list.held())) synchronized(this) { worker = thread(name = "download") { work() } }   // something was added in the last moment
+            val last = synchronized(this) { workers.remove(Thread.currentThread()); workers.isEmpty() }
+            if (!last) { if (!stopped) crew() }
+            else if (!stopped && (list.toDo() > 0 || list.held())) crew(true)   // something was added in the last moment
             else { @Suppress("DEPRECATION") stopForeground(true); stopSelfResult(lastStart) }
         }
     }
@@ -240,7 +269,7 @@ class DownloadService : Service() {
         var real = places.length(d.file)
         if (real < 0 && d.file.startsWith("content:")) throw Full("The download folder cannot be reached. Cancel it and choose another place in Settings.")
         if (real < 0) { real = 0; note.delete() }
-        val parts = Parts(Servers.resolve(d.url), d.size, note); val n = app.settings.int("connections").let { if (it == 0) 8 else it }.let { if (places.manyAtOnce(d.file)) it else 1 }
+        val parts = Parts(Servers.resolve(d.url), d.size, note); val n = maxOf(2, 8 / list.running().size.coerceAtLeast(1)).let { if (places.manyAtOnce(d.file)) it else 1 }
         parts.open(if (note.exists()) 0 else real, n, real); d.got = parts.got
         if (!parts.finished) {
             val free = places.freeAt(d.file).let { if (it < 0) Long.MAX_VALUE else it }

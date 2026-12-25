@@ -6,9 +6,16 @@ const ICON = {
   lock: 'M7 10V7a5 5 0 0 1 10 0v3h2v11H5V10zm2 0h6V7a3 3 0 0 0-6 0z', pip: 'M2 4h20v16H2zm2 2v12h16V6zm8 5h7v6h-7z',
   sound: 'M11 4v16H9v-5H5V9h4V4zM14 8h2v8h-2zM18 5h2v14h-2z', gear: 'M4 6h9v2H4zM17 6h3v2h-3zM14 4h2v6h-2zM4 16h3v2H4zM11 16h9v2h-9zM8 14h2v6H8z',
   moon: 'M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z', list: 'M4 6h2v2H4zM8 6h12v2H8zM4 11h2v2H4zM8 11h12v2H8zM4 16h2v2H4zM8 16h12v2H8z', fit: 'M3 5h18v14H3zm2 2v10h14V7zm2 5 3-3v2h4V9l3 3-3 3v-2h-4v2z',
-  text: 'M3 5h18v14H3zm3 6v2h5v-2zm7 0v2h5v-2zm-7 4v2h8v-2zm10 0v2h2v-2z',
+  dots: 'M12 3.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 16.500a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', prev: 'M19 4v16L8 12zM4 4h3v16H4z', text: 'M3 5h18v14H3zm3 6v2h5v-2zm7 0v2h5v-2zm-7 4v2h8v-2zm10 0v2h2v-2z',
 };
 const icon = (n) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path fill-rule="evenodd" d="${ICON[n]}"/></svg>`;
+/** Ten seconds back or on: an arrow that turns that way, with the number inside. */
+const turn = (n, on) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${on ? 'M12 5V1l5 5-5 5V7c-3.310 0-6 2.690-6 6s2.690 6 6 6 6-2.690 6-6h2c0 4.420-3.580 8-8 8s-8-3.580-8-8 3.580-8 8-8z' : 'M12 5V1L7 6l5 5V7c3.310 0 6 2.690 6 6s-2.690 6-6 6-6-2.690-6-6H4c0 4.420 3.580 8 8 8s8-3.580 8-8-3.580-8-8-8z'}"/><text x="12" y="15.500" text-anchor="middle">${n}</text></svg>`;
+/** What was chosen for this film stays while its episodes change: size of the picture, speed, silence, sleep timer. */
+let kept = {}, room = null;
+/** The film opens in the window as it is: whole screen or half of it. Its own button makes it fill the screen, from one episode to the next, and afterwards the window is as before. */
+function enterRoom(native) { if (room) return; room = native || {}; if (native?.shell) native.act('play1'); }
+export function leaveRoom() { if (!room) return; const n = room; room = null; kept = {}; if (n.shell) n.act('play0'); else if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 const clock = (s) => { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0'); };
 const get = async (u) => { const r = await fetch(u), j = await r.json(); if (!r.ok || j.error && !j.cats) throw new Error(j.error); return j; };
@@ -34,20 +41,24 @@ function codecs(b) {
 const has = (b, name) => { const s = String.fromCharCode.apply(null, b.subarray(0, 60000)); return s.includes(name); };
 
 const EPISODE = /^(Season \S+) (Episode .+)$/;
-export function openPlayer(root, { item, file, start, onProgress, onClose, onNext, next, files = [], onOpen, native }) {
+export function openPlayer(root, { item, file, start, onProgress, onClose, onNext, next, prev, files = [], onOpen, native }) {
+  enterRoom(native); if (kept.id !== item.id) kept = { id: item.id }; const keep = kept;
   const set = (k) => native?.setting(k) ?? '', on = (k) => set(k) === '1', skip = +set('skip') || 10, FIT = [['contain', 'Best fit'], ['cover', 'Fill'], ['fill', 'Stretch']];
   root.hidden = false; root.className = ''; document.body.classList.add('watching');
-  root.innerHTML = `<video playsinline></video><div class="caption"></div><div class="spin"></div><div class="level" role="status" hidden></div>
-  <div class="ui"><div class="ptop"><button class="ib" data-a="close" aria-label="Back">${icon('back')}</button><div><b>${esc(item.title)}</b><span>${esc(item.show || item.n > 1 ? [file.group, file.label].filter(Boolean).join(', ') : item.year || '')}</span></div></div>
+  root.innerHTML = `<video playsinline></video><div class="caption"></div><div class="spin"></div><div class="level" role="status" hidden></div><div class="vbar" role="status" hidden></div><label class="tip" hidden><span><b>Smart download</b><small>While you watch a downloaded episode, the next one downloads by itself.</small></span><input type="checkbox" hidden><i class="sw"></i></label>
+  <div class="ui"><div class="ptop"><button class="ib" data-a="close" aria-label="Back">${icon('back')}</button><div class="pname"><b>${esc(item.title)}</b><span>${esc(item.show || item.n > 1 ? [file.group, file.label].filter(Boolean).join(', ') : item.year || '')}</span></div><button class="ib" data-a="more" aria-label="Speed and sound" title="Speed and sound">${icon('dots')}</button></div>
   <div class="pbot"><div class="seek" role="slider" tabindex="0" aria-label="Position"><i class="buf"></i><i class="now"></i><output></output><img class="peek" alt="" hidden></div>
-  <div class="ctl"><button class="ib" data-a="play" aria-label="Play or pause">${icon('play')}</button><button class="ib" data-a="b10" aria-label="Back ${skip} seconds">−${skip}</button><button class="ib" data-a="f10" aria-label="Forward ${skip} seconds">+${skip}</button>
-  <button class="ib" data-a="mute" aria-label="Mute">${icon('vol')}</button><input type="range" min="0" max="1" step="0.05" aria-label="Volume"><span class="time"></span>
-  ${next ? `<button class="ib" data-a="next" aria-label="Next episode" title="Next: ${esc(next.label)}">${icon('next')}</button>` : ''}${files.length > 1 ? `<button class="ib" data-a="eps" aria-label="Episodes" title="Episodes">${icon('list')}</button>` : ''}<button class="ib" data-a="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button><button class="ib" data-a="size" aria-label="Screen size" title="Screen size">${icon('fit')}</button><button class="ib" data-a="audio" aria-label="Audio language" title="Audio language">${icon('sound')}</button><button class="ib" data-a="subs" aria-label="Subtitles" title="Subtitles">${icon('text')}</button><button class="ib" data-a="more" aria-label="Speed and picture" title="Speed and picture">${icon('gear')}</button>${document.pictureInPictureEnabled ? `<button class="ib" data-a="pip" aria-label="Picture in picture" title="Picture in picture">${icon('pip')}</button>` : ''}<button class="ib" data-a="lock" aria-label="Lock the controls" title="Lock the controls">${icon('lock')}</button><button class="ib" data-a="full" aria-label="Full screen">${icon('full')}</button></div></div></div>
+  <div class="ctl"><div class="cr">${next || prev ? `<button class="ib" data-a="prev" aria-label="Previous episode" title="${prev ? 'Previous: ' + esc(prev.label) : ''}" ${prev ? '' : 'disabled'}>${icon('prev')}</button>` : ''}<button class="ib big" data-a="play" aria-label="Play or pause">${icon('play')}</button>${next || prev ? `<button class="ib" data-a="next" aria-label="Next episode" title="${next ? 'Next: ' + esc(next.label) : ''}" ${next ? '' : 'disabled'}>${icon('next')}</button>` : ''}</div>
+  <div class="cl"><button class="ib" data-a="mute" aria-label="Mute">${icon('vol')}</button><input class="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume"><span class="time"></span></div>
+  <div class="cm"><button class="ib turn" data-a="b10" aria-label="Back ${skip} seconds">${turn(skip)}</button><button class="ib" data-a="lock" aria-label="Lock the controls" title="Lock the controls">${icon('lock')}</button><button class="ib turn" data-a="f10" aria-label="Forward ${skip} seconds">${turn(skip, true)}</button></div>
+  <div class="ptools"><button class="ib" data-a="audio" aria-label="Audio language" title="Audio language">${icon('sound')}</button><button class="ib" data-a="subs" aria-label="Subtitles" title="Subtitles">${icon('text')}</button>${files.length > 1 ? `<button class="ib" data-a="eps" aria-label="Episodes" title="Episodes">${icon('list')}</button>` : ''}<button class="ib" data-a="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button><button class="ib" data-a="size" aria-label="Screen size" title="Screen size">${icon('fit')}</button>${document.pictureInPictureEnabled ? `<button class="ib" data-a="pip" aria-label="Picture in picture" title="Picture in picture">${icon('pip')}</button>` : ''}<button class="ib" data-a="full" aria-label="Full screen" title="Full screen">${icon('full')}</button></div></div></div></div>
   <div class="menu" hidden></div><button class="unlock" data-a="unlock">${icon('lock')} Unlock</button>`;
   const $ = (s) => root.querySelector(s), v = $('video'), cap = $('.caption'), spin = $('.spin'), seekbar = $('.seek'), menu = $('.menu');
-  let info, dur = 0, audio = 0, sub = '', cues = [], direct = false, force = false, job = 0, want = null, ctl = null, poll = 0, idle = 0, tries = 0, dead = false, blob = '', drag = null, saved = 0, locked = false, panel = '', shift = 0, sound = null, gain = 0, sleepAt = 0, sleepEnd = false, own = null;
-  for (const [k, a] of [['bmute', 'mute'], ['block', 'lock'], ['bskip', 'b10'], ['bskip', 'f10'], ['baudio', 'audio'], ['bsubs', 'subs'], ['bfit', 'size'], ['bmore', 'more'], ['bpip', 'pip'], ['bsleep', 'sleep'], ['blist', 'eps']]) if (native && !on(k)) { const b = $(`[data-a=${a}]`); if (b) b.hidden = true; }
-  v.volume = +(pref.get('volume') ?? 1); $('input').value = v.volume;
+  let info, dur = 0, audio = 0, sub = '', cues = [], direct = false, force = false, job = 0, want = null, ctl = null, poll = 0, idle = 0, tries = 0, dead = false, blob = '', drag = null, saved = 0, locked = false, panel = '', shift = 0, sound = null, sleepAt = keep.sleepAt || 0, sleepEnd = !!keep.sleepEnd, own = null;
+  // Up to 100% is the film as it is; what lies above, when Settings allows it, is made louder by the browser.
+  const TOP = on('boost') ? 1.5 : 1; let vol = Math.min(TOP, Math.max(0, +(pref.get('volume') ?? 1) || 0)), gain = Math.max(0, vol - 1), louder = 0;
+  for (const [k, a] of [['bmute', 'mute'], ['bskip', 'b10'], ['bskip', 'f10'], ['baudio', 'audio'], ['bsubs', 'subs'], ['bpip', 'pip'], ['bsleep', 'sleep'], ['blist', 'eps']]) if (native && !on(k)) { const b = $(`[data-a=${a}]`); if (b) b.hidden = true; }
+  v.volume = Math.min(1, vol); v.muted = !!keep.muted; $('.vol').max = TOP; $('.vol').value = vol;
 
   /** Voices up, music and effects down; and louder than the file. The browser may only touch sound that comes through our own server. */
   const level = () => Math.min(100, Math.max(10, +set('voicelevel') || 60));
@@ -153,7 +164,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     const b = (g, k, on, label) => `<button data-${g}="${esc(k)}" class="${on ? 'on' : ''}">${esc(label)}</button>`;
     const nm = (s, i) => [lang(s.lang) || `Track ${i + 1}`, s.title && !/https?:|www\.|\.\w{2,3}$/i.test(s.title) && s.title.toLowerCase() !== lang(s.lang).toLowerCase() ? s.title : ''].filter(Boolean).join(', ') + (s.channels > 2 ? ' (surround)' : '');
     const number = (l) => l.map((x, i) => { const same = l.filter((y) => y === x).length > 1; return same ? `${x} ${l.slice(0, i + 1).filter((y) => y === x).length}` : x; }), an = number(info.audio.map(nm)), sn = number(info.subs.map(nm));
-    const size = pref.get('subsize') || '1', fit = v.style.objectFit || 'contain';
+    
     menu.innerHTML = panel === 'audio' ? '<h3>Audio</h3>' + (info.audio.map((s, i) => b('au', i, i === audio, an[i])).join('') || '<h3>This file has no sound</h3>')
       : panel === 'subs' ? '<h3>Subtitles</h3>' + b('su', '', !sub, 'Off') + info.subs.map((s, i) => b('su', 'e' + i, sub === 'e' + i, sn[i])).join('') + (file.subs || []).map((s) => b('su', 'f' + s.id, sub === 'f' + s.id, s.name)).join('') + (own ? b('su', 'o', sub === 'o', own.name) : '') + b('own', '1', false, 'Add a subtitle file…')
         + (!info.subs.length && !file.subs?.length && !own ? '<h3>This file has no text subtitles</h3>' : '<h3>Text size</h3>' + [['75', 'Small'], ['100', 'Normal'], ['133', 'Large'], ['175', 'Very large']].map(([k, n]) => b('sz', k, (set('subsize') || '100') === k, n)).join('')
@@ -161,28 +172,32 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
       : panel === 'eps' ? (() => { let g = null, h = ''; const short = (f) => EPISODE.exec(f.label)?.[2] || f.label, wide = files.some((f) => short(f).length > 16); for (const f of files) { if (f.group !== g) { h += `${g === null ? '' : '</div>'}${f.group ? `<h3>${esc(f.group)}</h3>` : ''}<div class="pgrid ${wide ? 'one' : ''}">`; g = f.group; } h += b('ep', f.id, f.id === file.id, short(f)); } return h + '</div>'; })()
       : panel === 'sleep' ? `<h3>Sleep timer${sleepAt ? `: ${Math.ceil((sleepAt - Date.now()) / 6e4)} min left` : ''}</h3>` + b('zz', '0', !sleepAt && !sleepEnd, 'Off') + [15, 30, 60].map((m) => b('zz', m, false, `In ${m} minutes`)).join('') + b('zz', 'end', sleepEnd, next ? 'At the end of this episode' : 'At the end of this video')
       : `<h3>Speed</h3><div class="speed"><output class="spv">${v.playbackRate}×</output><div><button data-st="-0.05" aria-label="Slower">−</button><input type="range" class="spr" min="0.25" max="2" step="0.05" value="${v.playbackRate}" aria-label="Speed"><button data-st="0.05" aria-label="Faster">+</button></div><p>${[0.5, 1, 1.25, 1.5, 2].map((x) => b('sp', x, Math.abs(v.playbackRate - x) < 0.01, x + '×')).join('')}</p></div>`
-        + '<h3>Sound</h3>' + `<button data-cv="1" class="cvrow" role="switch" aria-checked="${on('nightsound')}"><span>Clean voice</span><i class="sw ${on('nightsound') ? 'yes' : ''}"></i></button>` + (on('nightsound') ? `<div class="speed voice"><h3>Strength: <span class="vcl">${level()}%</span></h3><div><button data-vs="-10" aria-label="Weaker">−</button><input type="range" class="spr vcr" min="10" max="100" step="10" value="${level()}" aria-label="Clean voice strength"><button data-vs="10" aria-label="Stronger">+</button></div></div>` : '') + (on('boost') ? [0, 0.5, 1].map((x) => b('gn', x, gain === x, x ? `Volume ${100 + x * 100}%` : 'Volume 100%')).join('') : '')
-        + '<h3>Picture</h3>' + FIT.map(([k, n]) => b('fi', k, fit === k, n)).join('');
+        + '<h3>Sound</h3>' + `<button data-cv="1" class="cvrow" role="switch" aria-checked="${on('nightsound')}"><span>Clean voice</span><i class="sw ${on('nightsound') ? 'yes' : ''}"></i></button>` + (on('nightsound') ? `<div class="speed voice"><h3>Strength: <span class="vcl">${level()}%</span></h3><div><button data-vs="-10" aria-label="Weaker">−</button><input type="range" class="spr vcr" min="10" max="100" step="10" value="${level()}" aria-label="Clean voice strength"><button data-vs="10" aria-label="Stronger">+</button></div></div>` : '');
   }
 
   function paint() {
     if (dead) return;
     const p = drag ?? pos(), pct = (x) => (dur ? Math.min(100, (x / dur) * 100) : 0) + '%';
     $('.now').style.width = pct(p); $('.buf').style.width = pct(Math.max(p, ahead(p)));
-    $('.time').textContent = `${clock(p)} / ${set('timeleft') === '1' ? '−' + clock(dur - p) : clock(dur)}`; if (sleepAt && Date.now() > sleepAt) { sleepAt = 0; v.pause(); note('Sleep timer: good night'); } seekbar.setAttribute('aria-valuetext', clock(p)); seekbar.setAttribute('aria-valuenow', Math.round(p)); seekbar.setAttribute('aria-valuemax', Math.round(dur));
+    $('.time').textContent = `${clock(p)} / ${set('timeleft') === '1' ? '−' + clock(dur - p) : clock(dur)}`; if (sleepAt && Date.now() > sleepAt) { keep.sleepAt = sleepAt = 0; v.pause(); note('Sleep timer: good night'); } seekbar.setAttribute('aria-valuetext', clock(p)); seekbar.setAttribute('aria-valuenow', Math.round(p)); seekbar.setAttribute('aria-valuemax', Math.round(dur));
     const t = v.currentTime, on = sub && want == null ? cues.filter((c) => c[0] + shift <= t && c[1] + shift > t).map((c) => c[2].replace(/<[^>]+>|\{[^}]*\}/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')) : [];
     const text = [...new Set(on)].join('\n'); if (cap.textContent !== text) cap.textContent = text;
   }
   const report = () => { if (want == null && v.currentTime > 5) { saved = Date.now(); onProgress(v.currentTime, dur); } };
   function wake() { root.classList.remove('idle'); clearTimeout(idle); idle = setTimeout(() => { if (!v.paused && menu.hidden && drag == null) root.classList.add('idle'); }, 2800); }
-  let levelOff = 0, rolled = 0;
-  function volume(step) {
-    if (step > 0) v.muted = false;
-    v.volume = Math.round(Math.max(0, Math.min(1, v.volume + step)) * 100) / 100;
-    const l = $('.level'), p = v.muted ? 0 : Math.round(v.volume * 100);
-    l.innerHTML = `${icon(p ? 'vol' : 'mute')}<i><b style="width:${p}%"></b></i><span>${p}%</span>`; l.hidden = false;
-    clearTimeout(levelOff); levelOff = setTimeout(() => { l.hidden = true; }, 1200);
+  let levelOff = 0, barOff = 0, rolled = 0;
+  /** The bar at the right edge, for a moment. */
+  function showVolume() {
+    const l = $('.vbar'), p = v.muted ? 0 : Math.round(vol * 100);
+    l.innerHTML = `<span>${p}%</span><i class="${p > 100 ? 'hot' : ''}"><b style="height:${p / TOP}%"></b>${TOP > 1 ? '<u></u>' : ''}</i>${icon(p ? 'vol' : 'mute')}`; l.hidden = false;
+    clearTimeout(barOff); barOff = setTimeout(() => { l.hidden = true; }, 1300);
   }
+  function setVolume(x) {
+    vol = Math.round(Math.max(0, Math.min(TOP, x)) * 100) / 100; if (vol) v.muted = keep.muted = false; v.volume = Math.min(1, vol); pref.set('volume', vol); $('.vol').value = vol; paintVolume();
+    const g = Math.max(0, vol - 1); if (g !== gain) { gain = g; if (!info) return; if (direct && needSound()) { clearTimeout(louder); louder = setTimeout(() => { if (direct && needSound()) start_(pos()); }, 400); } else mixer(); }
+  }
+  const paintVolume = () => { $('[data-a=mute]').innerHTML = icon(v.muted || !vol ? 'mute' : 'vol'); };
+  function volume(step) { setVolume(vol + step); showVolume(); }
   // One notch of the wheel is 5%. A touchpad sends many small moves, so they are added up first.
   root.onwheel = (e) => {
     if (e.ctrlKey || e.target.closest('.menu')) return;
@@ -192,40 +207,42 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     const notch = Math.abs(d) >= 50 ? 1 : n; volume(-Math.sign(rolled) * 0.05 * notch); rolled = 0;
   };
   function note(t) { const l = $('.level'); l.innerHTML = `<span class="say">${esc(t)}</span>`; l.hidden = false; clearTimeout(levelOff); levelOff = setTimeout(() => { l.hidden = true; }, 1600); }
-  const rate = (x) => { x = Math.round(Math.min(2, Math.max(0.25, x)) * 20) / 20; v.playbackRate = v.defaultPlaybackRate = x; const o = $('.spv'); if (o) { o.textContent = x + '×'; $('.spr').value = x; menu.querySelectorAll('[data-sp]').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.sp - x) < 0.01)); } };
+  const rate = (x) => { x = keep.rate = Math.round(Math.min(2, Math.max(0.25, x)) * 20) / 20; v.playbackRate = v.defaultPlaybackRate = x; const o = $('.spv'); if (o) { o.textContent = x + '×'; $('.spr').value = x; menu.querySelectorAll('[data-sp]').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.sp - x) < 0.01)); } };
   const toggle = () => (v.paused ? v.play().catch(() => {}) : v.pause());
-  const full = () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen?.().catch(() => {}));
-  const act = { play: toggle, b10: () => seek(pos() - skip), f10: () => seek(pos() + skip), eps: () => show('eps'), sleep: () => show('sleep'), size: () => { const n = (FIT.findIndex((x) => x[0] === (v.style.objectFit || 'contain')) + 1) % 3; v.style.objectFit = FIT[n][0]; note(FIT[n][1]); }, mute: () => { v.muted = !v.muted; }, full, close: () => onClose(), next: () => onNext(), retry: () => { tries = 0; info ? start_(pos()) : boot(); }, 
+  const full = () => (native?.shell ? native.act('togglefull') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().catch(() => {}));
+  /** From the keyboard: the film moves, the controls stay hidden. */
+  const hop10 = (by) => { seek(pos() + by); note(`${by < 0 ? '−' : '+'}${Math.abs(by)} s   ${clock(pos())}`); };
+  const act = { play: toggle, b10: () => seek(pos() - skip), f10: () => seek(pos() + skip), eps: () => show('eps'), sleep: () => show('sleep'), size: () => { const n = (FIT.findIndex((x) => x[0] === (v.style.objectFit || 'contain')) + 1) % 3; v.style.objectFit = keep.fit = FIT[n][0]; note(FIT[n][1]); }, mute: () => { v.muted = keep.muted = !v.muted; paintVolume(); }, full, close: () => onClose(), next: () => next && onNext(), prev: () => { if (prev) { report(); onOpen(prev.id); } }, retry: () => { tries = 0; info ? start_(pos()) : boot(); }, 
     audio: () => show('audio'), subs: () => show('subs'), more: () => show('more'), pip: () => (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {}),
     lock: () => { locked = true; menu.hidden = true; root.classList.add('locked'); wake(); }, unlock: () => { locked = false; root.classList.remove('locked'); wake(); } };
-  function show(p) { menu.hidden = !info || (!menu.hidden && panel === p); panel = p; if (!menu.hidden) { drawMenu(); if (p === 'eps') menu.querySelector('.on')?.scrollIntoView({ block: 'center' }); } }
-  look(); if (+set('speed') && set('speed') !== '1') v.playbackRate = v.defaultPlaybackRate = +set('speed'); v.style.objectFit = { 2: 'cover' }[set('fit')] || 'contain';
+  function show(p) { menu.hidden = !info || (!menu.hidden && panel === p); panel = p; menu.classList.toggle('high', p === 'more'); if (!menu.hidden) { drawMenu(); if (p === 'eps') menu.querySelector('.on')?.scrollIntoView({ block: 'center' }); } }
+  look(); if (keep.rate) v.playbackRate = v.defaultPlaybackRate = keep.rate; v.style.objectFit = keep.fit || 'contain';
 
   v.ontimeupdate = () => { paint(); if (Date.now() - saved > 8000) report(); };
   v.onprogress = paint; v.onwaiting = () => { spin.hidden = false; }; v.onplaying = v.oncanplay = () => { if (want == null) spin.hidden = true; };
-  v.onplay = v.onpause = () => { $('[data-a=play]').innerHTML = icon(v.paused ? 'play' : 'pause'); if (v.paused) report(); wake(); };
-  v.onvolumechange = () => { $('[data-a=mute]').innerHTML = icon(v.muted || !v.volume ? 'mute' : 'vol'); pref.set('volume', v.volume); $('input').value = v.volume; };
+  v.onplay = v.onpause = () => { $('[data-a=play]').innerHTML = icon(v.paused ? 'play' : 'pause'); if (v.paused) report(); if (!root.classList.contains('idle')) wake(); };
+  paintVolume();
   v.onended = () => { onProgress(dur, dur); if (sleepEnd) { sleepEnd = false; return onClose(); } if (next && (!native || on('autonext'))) onNext(); else wake(); };
   v.onerror = () => { if (dead || !v.error || !v.src) return; if (!force) { force = true; start_(pos()); } else fail('The file may be damaged, or the media server did not answer.'); };
   const voice = (x) => { native?.set('voicelevel', String(Math.min(100, Math.max(10, x)))); const o = $('.vcl'); if (o) { o.textContent = level() + '%'; $('.vcr').value = level(); } mixer(); };
   menu.oninput = (e) => { if (e.target.classList.contains('vcr')) { voice(+e.target.value); wake(); } else if (e.target.className === 'spr') { rate(+e.target.value); wake(); } };
-  $('input').oninput = (e) => { v.volume = +e.target.value; v.muted = false; };
-  root.onmousemove = root.ontouchstart = wake;
+  $('.vol').oninput = (e) => setVolume(+e.target.value); $('.vol').onchange = (e) => e.target.blur();
+  // The browser also says "moved" when only the page below the pointer changed.
+  let mx = -1, my = -1; root.onmousemove = (e) => { if (e.screenX === mx && e.screenY === my) return; mx = e.screenX; my = e.screenY; wake(); }; root.ontouchstart = wake;
   root.onclick = (e) => {
-    const b = e.target.closest('button');
+    const b = e.target.closest('button'); if (b && e.detail) b.blur();   // or the space bar would press it again
     if (locked && !['unlock', 'retry', 'close'].includes(b?.dataset.a)) return wake();
     if (b?.dataset.a) return act[b.dataset.a]();
     if (b?.dataset.au) { audio = +b.dataset.au; pref.set('audio', info.audio[audio].lang || ''); native?.track(item.id, 'a', info.audio[audio].lang || ''); start_(pos()); return drawMenu(); }
     if (b?.dataset.own) return ownSub();
     if (b?.dataset.ep) { menu.hidden = true; return b.dataset.ep === file.id ? 0 : (report(), onOpen(b.dataset.ep)); }
-    if (b?.dataset.zz) { const z = b.dataset.zz; sleepEnd = z === 'end'; sleepAt = +z ? Date.now() + z * 6e4 : 0; note(sleepEnd ? 'Stops at the end' : sleepAt ? `Stops in ${z} minutes` : 'Sleep timer off'); return drawMenu(); }
+    if (b?.dataset.zz) { const z = b.dataset.zz; keep.sleepEnd = sleepEnd = z === 'end'; keep.sleepAt = sleepAt = +z ? Date.now() + z * 6e4 : 0; note(sleepEnd ? 'Stops at the end' : sleepAt ? `Stops in ${z} minutes` : 'Sleep timer off'); return drawMenu(); }
     if (b?.dataset.vs) return voice(level() + +b.dataset.vs);
     if (b?.dataset.st) return rate(v.playbackRate + +b.dataset.st);
-    if (b?.dataset.cv || b?.dataset.gn) { if (b.dataset.cv) native?.set('nightsound', on('nightsound') ? '0' : '1'); else gain = +b.dataset.gn; if (direct && needSound()) start_(pos()); else mixer(); return drawMenu(); }
+    if (b?.dataset.cv) { native?.set('nightsound', on('nightsound') ? '0' : '1'); if (direct && needSound()) start_(pos()); else mixer(); return drawMenu(); }
     if (b && 'su' in b.dataset) { native?.track(item.id, 's', b.dataset.su); pref.set('sub', b.dataset.su ? (info.subs[+b.dataset.su.slice(1)]?.lang || 'eng') : ''); setSub(b.dataset.su); return drawMenu(); }
     if (b?.dataset.sz) { native?.set('subsize', b.dataset.sz); look(); return drawMenu(); }
     if (b?.dataset.sh) { shift = Math.round((shift + +b.dataset.sh) * 10) / 10; paint(); return drawMenu(); }
-    if (b?.dataset.fi) { v.style.objectFit = b.dataset.fi; return drawMenu(); }
     if (b?.dataset.sp) return rate(+b.dataset.sp);
     if (e.target === v || e.target.classList.contains('ui')) { if (!menu.hidden) menu.hidden = true; else toggle(); }
   };
@@ -244,8 +261,9 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'range') return;
     if (locked) { if (!e.target.closest?.('.unlock')) e.preventDefault(); return wake(); }
     const k = e.key.toLowerCase(), onButton = e.target.closest?.('button');
-    const f = { ' ': onButton ? null : toggle, k: toggle, arrowleft: act.b10, arrowright: act.f10, j: act.b10, l: act.f10, f: full, m: act.mute, n: next && onNext, arrowup: () => volume(0.05), arrowdown: () => volume(-0.05), escape: () => { if (!menu.hidden) menu.hidden = true; else if (!document.fullscreenElement) onClose(); } }[k];
-    if (f) { e.preventDefault(); f(); wake(); }
+    if (k === 'tab') return wake();
+    const f = { ' ': onButton ? null : toggle, k: toggle, arrowleft: () => hop10(-skip), arrowright: () => hop10(skip), j: () => hop10(-skip), l: () => hop10(skip), f: full, m: () => { act.mute(); showVolume(); }, n: next && onNext, p: prev && act.prev, arrowup: () => volume(0.05), arrowdown: () => volume(-0.05), escape: () => { if (!menu.hidden) menu.hidden = true; else if (!document.fullscreenElement) onClose(); } }[k];
+    if (f) { e.preventDefault(); f(); }
   };
   document.addEventListener('keydown', keys);
 
@@ -260,6 +278,15 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   }
   boot(); wake(); paint();
   const tick = setInterval(paint, 200);
-  return () => { report(); dead = true; job++; ctl?.abort(); clearInterval(tick); clearTimeout(poll); clearTimeout(idle); clearTimeout(hop); clearTimeout(levelOff); for (const u of shots.values()) URL.revokeObjectURL(u); root.onwheel = null; menu.oninput = null; sound?.c.close().catch(() => {}); document.removeEventListener('keydown', keys); v.onerror = null; v.removeAttribute('src'); v.load(); URL.revokeObjectURL(blob); if (document.fullscreenElement) document.exitFullscreen(); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('watching'); };
+  // Smart download: half a minute into an episode that is on this PC, the next one is fetched. Asked again until it is in the line.
+  let watched = 0, told = false; const smart = item.show && native?.shell ? setInterval(() => {
+    if (v.paused || want != null || ++watched < 25 || watched % 10 !== 5) return; const r = native.smart(item.id, file.id, next?.id); if (r === 'yes' && !told) { told = true; note('Next episode is downloading'); }
+  }, 1000) : 0;
+  const tip = $('.tip'); let tipOff = 0;
+  if (smart && !on('smart') && !keep.tipped && !native.kid()) {
+    v.addEventListener('playing', () => { if (dead || keep.tipped || locked) return; keep.tipped = true; tip.hidden = false; tipOff = setTimeout(() => { tip.hidden = true; }, 4500); });
+    tip.onclick = (e) => e.stopPropagation(); $('.tip input').onchange = (e) => { native.set('smart', e.target.checked ? '1' : '0'); $('.tip .sw').classList.toggle('yes', e.target.checked); clearTimeout(tipOff); tipOff = setTimeout(() => { tip.hidden = true; }, 1600); };
+  }
+  return () => { report(); dead = true; job++; ctl?.abort(); clearInterval(tick); clearInterval(smart); clearTimeout(tipOff); clearTimeout(poll); clearTimeout(idle); clearTimeout(hop); clearTimeout(levelOff); clearTimeout(barOff); clearTimeout(louder); for (const u of shots.values()) URL.revokeObjectURL(u); root.onwheel = null; menu.oninput = null; sound?.c.close().catch(() => {}); document.removeEventListener('keydown', keys); v.onerror = null; v.removeAttribute('src'); v.load(); URL.revokeObjectURL(blob); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('watching'); };
 }
 export { esc, get, clock };

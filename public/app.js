@@ -1,9 +1,10 @@
-import { openPlayer, esc, get as ask, clock } from '/player.js';
+import { leaveRoom, openPlayer, esc, get as ask, clock } from '/player.js';
 import { native as web } from '/web.js';
 import { lens, everywhere as panes } from '/lens.js';
 import { intro } from '/intro.js';
 import { drop, lively, pullable } from '/touch.js';
 import { choices } from '/choices.js';
+import { FACES, character } from '/faces.js';
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), q = $('#q'), scope = $('#scope');
 let status = { cats: [] }, version = 0, run = 0, closePlayer = null, heroTimer = 0, watcher = null, behind = null;
 // In the Android app the pages are the same, but playing, progress and downloads belong to the phone.
@@ -129,22 +130,22 @@ const pages = {
     const pick = (key, icon, title, text) => ['pick', key, icon, title, text, (PICKS[key].find((x) => x[0] === v[key]) || [0, v[key]])[1]];
     const block = (name, tone, rows, extra = '') => !rows.some((o) => !native.hide?.has(o[1])) && !extra ? '' : `<section class="sets ${tone}"><h2>${name}</h2><div>${rows.map(row).join('')}${extra}</div></section>`;
     const persons = () => `<section class="sets"><h2>${who.kids ? 'Leave the kids profile' : 'Who is watching'}</h2><div class="people">${who.all.map((x) => `<div><button class="person ${x.id === who.now ? 'on' : ''}" data-person="${x.id}"><span class="face">${face(x)}</span><b>${esc(x.name || (x.id === 'main' ? 'Main' : x.kids ? 'Kids' : 'No name'))}</b>${x.kids ? '<small>Kids</small>' : ''}</button>${!who.kids && x.id !== 'main' && x.id !== who.now ? `<button class="bin" data-unperson="${x.id}" aria-label="Remove this profile">${TAB.bin}</button>` : ''}</div>`).join('')}</div>
-        ${who.kids ? '' : `<div>${[['do', 'addperson', ICONS.plus, 'Add a profile', 'Own history and watchlist'], ['do', 'addkid', ICONS.kid, 'Add a kids profile', 'Animation only, PIN to leave'], ['switch', 'kidsanime', ICONS.kid, 'Anime & Cartoon for kids too', 'Not all anime is for children'], ['do', 'pin', ICONS.lock, who.pin ? 'Change the PIN' : 'Set a PIN']].map(row).join('')}</div>`}</section>`;
+        ${who.kids ? '' : `<div>${[['do', 'addperson', ICONS.plus, 'Add a profile', 'Own history and watchlist'], ['do', 'addkid', ICONS.kid, 'Add a kids profile', 'Animation only, PIN to leave'], ['switch', 'kidsanime', ICONS.kid, 'Anime & Cartoon for kids too', 'Not all anime is for children'], ['do', 'pin', ICONS.lock, who.pin ? 'Change the PIN' : 'Set a PIN', '4 digits'], ...(who.pin ? [['do', 'unpin', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Remove the PIN', 'A kids profile can then be left without one']] : [])].map(row).join('')}</div>`}</section>`;
     const parts = { profile: () => `<section class="sets"><h2>Your avatar</h2><div class="who"><span class="face big">${face(v)}</span><b class="myname ${v.name ? '' : 'none'}">${esc(v.name || 'Your name')}</b><button class="round" id="rename" aria-label="Change your name">${pic(ICONS.pencil)}</button></div>
-        <div class="faces">${FACES.map((f, i) => `<button class="face ${v.avatar === String(i) ? 'on' : ''}" data-face="${i}" aria-label="Avatar ${i + 1}">${face({ avatar: String(i) })}</button>`).join('')}</div><div>${row(['do', 'photo', ICONS.photo, 'Change photo', ''])}</div></section>${persons()}
+        <div class="faces">${Array.from({ length: FACES }, (_, i) => `<button class="face ${v.avatar === String(i) ? 'on' : ''}" data-face="${i}" aria-label="Avatar ${i + 1}">${face({ avatar: String(i) })}</button>`).join('')}</div><div>${row(['do', 'photo', ICONS.photo, 'Change photo', ''])}</div></section>${persons()}
         <section class="sets"><h2>Theme</h2><div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button data-theme="${k}" class="${v.theme === k ? 'on' : ''}"><i style="background:${t[1]}"></i>${t[0]}</button>`).join('')}</div></section>`,
     player: () => block('Playback', 'a', [['switch', 'autonext', ICONS.next, 'Autoplay next episode'], ['switch', 'pip', ICONS.pip, 'Picture-in-Picture', 'Small window when you leave the app'], ['switch', 'background', ICONS.sound, 'Background play', 'Sound only, when you leave the app'],
-        pick('fit', ICONS.fit, 'Screen fit'), pick('speed', ICONS.speed, 'Default speed'), pick('skip', ICONS.skip, 'Skip step'), pick('audio', ICONS.note, 'Preferred audio', ''), pick('audiosync', ICONS.ears, 'Audio sync'),
-        ['switch', 'nightsound', ICONS.moon, 'Clean voice', 'Voices up, music and effects down'], pick('voicelevel', ICONS.updown, 'Clean voice strength', 'Also in the menu of the player'), ['switch', 'boost', ICONS.sound, 'Volume above 100%', 'Up to 200%. Can distort.'], ['switch', 'preview', ICONS.photo, 'Pictures on the seek bar', ''],
+        pick('skip', ICONS.skip, 'Skip step'), pick('audio', ICONS.note, 'Preferred audio', ''), pick('audiosync', ICONS.ears, 'Audio sync'),
+        ['switch', 'nightsound', ICONS.moon, 'Clean voice', 'Voices up, music and effects down'], pick('voicelevel', ICONS.updown, 'Clean voice strength', 'Also in the menu of the player'), ['switch', 'boost', ICONS.sound, 'Volume above 100%', 'On: up to 150%. Off: up to 100%.'], ['switch', 'preview', ICONS.photo, 'Pictures on the seek bar', ''],
         ['switch', 'timeleft', ICONS.clock, 'Show time left', '−22:15 instead of the total length'], ['switch', 'rotlock', ICONS.turn, 'Rotation lock', '']])
       + block('Slide and tap shortcuts', 'b', [['switch', 'gbright', ICONS.sun, 'Brightness', 'Left side, slide up or down'], ['switch', 'gvolume', ICONS.sound, 'Volume', 'Right side, slide up or down'], ['switch', 'gseek', ICONS.swipe, 'Swipe to seek', 'Slide left or right'], ['switch', 'gtap', ICONS.skip, 'Double-tap to skip', 'Left side back, right side forward'], ['switch', 'ghold', ICONS.finger, 'Hold for speed', 'Press and hold to play fast'], pick('holdspeed', ICONS.speed, 'Hold speed')])
-      + block('Buttons on the player', 'a', [['switch', 'block', ICONS.lock, 'Lock'], ['switch', 'bmute', ICONS.mute, 'Mute'], ['switch', 'bskip', ICONS.skip, 'Back and forward', ''], ['switch', 'baudio', ICONS.note, 'Audio language'], ['switch', 'bsubs', ICONS.text, 'Subtitles'], ['switch', 'bfit', ICONS.fit, 'Screen size'], ['switch', 'bmore', ICONS.speed, 'More', ''], ['switch', 'bpip', ICONS.pip, 'Picture-in-Picture'], ['switch', 'bsleep', ICONS.moon, 'Sleep timer'], ['switch', 'blist', ICONS.lines, 'Episode list']])
+      + block('Buttons on the player', 'a', [['switch', 'bmute', ICONS.mute, 'Mute'], ['switch', 'bskip', ICONS.skip, 'Back and forward', ''], ['switch', 'baudio', ICONS.note, 'Audio language'], ['switch', 'bsubs', ICONS.text, 'Subtitles'], ['switch', 'bpip', ICONS.pip, 'Picture-in-Picture'], ['switch', 'bsleep', ICONS.moon, 'Sleep timer'], ['switch', 'blist', ICONS.lines, 'Episode list']])
       + block('Subtitles', 'c', [['switch', 'suboff', ICONS.text, 'Subtitles off by default', '']], `<div class="look"><span id="look">This is how your subtitles will look</span></div>` + [pick('subsize', ICONS.size, 'Subtitle size'), pick('subcolor', ICONS.drop, 'Text color'), pick('subpos', ICONS.updown, 'Position'), pick('subback', ICONS.text, 'Background'), pick('subedge', ICONS.size, 'Edge style')].map(row).join(''))
       + block('Reset', 'd', [['do', 'resetplayer', ICONS.reset, 'Reset player settings', 'History and downloads stay']]),
     downloads: () => { const used = JSON.parse(native.downloads()).reduce((n, d) => n + d.got, 0), free = v.free;
       return block('Downloads', 'a', [['plain', 'storage', ICONS.folder, 'Storage', `${gb(used)} used by downloads${free >= 0 ? ` · ${gb(free)} free` : ''}`]], (free >= 0 ? `<div class="meter"><i style="width:${Math.max(1, (used / (used + free || 1)) * 100)}%"></i></div>` : '')
-        + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('connections', ICONS.lines, 'Connections per file'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ...(v.autodelete === '1' ? [pick('deleteafter', ICONS.clock, 'When to delete')] : []), ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); },
-    app: () => (who.kids ? '' : block('Server', 'a', [['do', 'server', ICONS.lines, 'Films come from', 'Change it or add one', status.server || 'DhakaFlix']])) + block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], pick('glass', ICONS.drop, 'Glass effect', 'Auto turns it off on slow devices'), ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'sync', ICONS.reset, 'Look for new uploads', status.lastSync ? 'Last looked ' + new Date(status.lastSync).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : 'Not yet today'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, 'Version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
+        + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('parallel', ICONS.lines, 'Downloads at the same time'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ...(v.autodelete === '1' ? [pick('deleteafter', ICONS.clock, 'When to delete')] : []), ['switch', 'smart', ICONS.next, 'Smart download', 'The next episode, while you watch a downloaded one'], ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); },
+    app: () => (who.kids ? '' : block('Server', 'a', [['do', 'server', ICONS.lines, 'Films come from', 'Change it or add one', status.server || 'DhakaFlix']])) + block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], pick('glass', ICONS.drop, 'Glass effect', 'Auto takes blur glass on slow devices'), ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, `Zinema version ${v.version}`, '', ''], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
       + (WEB && !native.shell ? block('Get the app', 'b', [['do', 'github', ICONS.get, 'GitHub', 'The Android app and the Windows app']]) : '') + block('Updates', 'b', [['switch', 'autoupdate', ICONS.reset, 'Check for updates automatically', ''], ['do', 'update', ICONS.get, 'Check for updates']]) };
     /** Every setting with these words in its name, explanation or heading, from all four pages at once. */
     const search = (t) => {
@@ -169,7 +170,7 @@ const pages = {
       };
       const again = () => { const y = scrollY; render(y); }; bind();
       const box = $('#setq'); if (box) { box.oninput = () => { setWords = box.value; $('#setbody').innerHTML = body(); $('.tabs', main).hidden = !!setWords.trim(); bind(); }; box.closest('form').onsubmit = (e) => { e.preventDefault(); box.blur(); }; }
-      main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); if (k === 'autodelete') { const me = run; setTimeout(() => { if (me === run && !shutSheet) again(); }, 200); } };
+      main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); if (k === 'smart' && e.target.checked) aboutSmart(); if (k === 'autodelete') { const me = run; setTimeout(() => { if (me === run && !shutSheet) again(); }, 200); } };
       main.onclick = (e) => {
         const per = e.target.closest('[data-person]')?.dataset.person, un = e.target.closest('[data-unperson]')?.dataset.unperson;
         if (per) { if (per !== who.now) switchTo(per); return; }
@@ -183,6 +184,7 @@ const pages = {
         if (key === 'server') return nav('/servers');
         if (key === 'github') return void window.open('https://github.com/chirodurdom-svg/zinema/releases/latest', '_blank', 'noopener');
         if (key === 'pin') return newPin(again);
+        if (key === 'unpin') return sheet('Remove the PIN?', [['yes', 'Yes, remove it'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') { say(native.person('unpin', '', '') || 'PIN removed'); again(); } });
         if (key === 'addperson') return prompt1('Name of the new profile', {}, (n) => { say(native.person('add', '0', n) || 'Profile added'); again(); });
         if (key === 'addkid') { const add = () => prompt1('Name of the child', {}, (n) => { say(native.person('add', '1', n) || 'Kids profile added'); again(); }); return who.pin ? add() : newPin(add); }
         if (key === 'tmdb') return prompt1('TMDB key', { max: 600, note: `Make a free account on themoviedb.org, open Settings, API, and paste the API key here. It stays on this phone. ${v.tmdbready ? 'Leave it empty to use the one that comes with the app.' : 'Leave it empty to switch this off.'}` }, (k) => { say('Checking…'); setTimeout(() => { say(native.tmdb(k) || (k || v.tmdbready ? 'Ratings are on' : 'Ratings are off')); again(); }, 50); });
@@ -269,7 +271,7 @@ const ICONS = { right: '<path d="m9 5 7 7-7 7"/>', next: '<path d="M6 5v14l9-7zM
   note: '<circle cx="8" cy="17" r="3"/><path d="M11 17V5l7-1v4"/>', ears: '<path d="M4 14v-2a8 8 0 0 1 16 0v2M4 14h3v5H4zM17 14h3v5h-3z"/>', clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>', turn: '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>', sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M6 6l1 1M17 17l1 1M18 6l-1 1M7 17l-1 1"/>',
   swipe: '<path d="M4 9h15l-3-3M20 15H5l3 3"/>', finger: '<path d="M9 13V6a1.500 1.500 0 0 1 3 0v5l5 1c1 .300 2 1 2 3l-1 6h-7l-4-6z"/>'.replace(/(\.\d)00/g, '$1'), zoom: '<path d="M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7"/>', text: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 12h4M13 12h4M7 15h7"/>', size: '<path d="M3 7h10M8 7v11M14 12h7M17.500 12v6"/>'.replace('500', '5'), drop: '<path d="M12 3c4 5 6 7 6 10a6 6 0 0 1-12 0c0-3 2-5 6-10z"/>',
   updown: '<path d="M12 4v16M8 8l4-4 4 4M8 16l4 4 4-4"/>', reset: '<path d="M5 12a7 7 0 1 0 3-5.700M8 3v4h4"/>'.replace('700', '7'), folder: '<path d="M3 6h6l2 2h10v11H3z"/>', wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 13a8 8 0 0 1 12 0M9.500 16.500a4 4 0 0 1 5 0M12 20h.010"/>'.replace(/500/g, '5'), battery: '<rect x="7" y="5" width="10" height="16" rx="2"/><path d="M10 5V3h4v2M10 12h4M12 10v4"/>', lines: '<rect x="4" y="5" width="16" height="5" rx="1"/><rect x="4" y="14" width="16" height="5" rx="1"/><path d="M7 7.500h2M7 16.500h2"/>'.replace(/500/g, '5'),
-  dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/>', funnel: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>', check: '<path d="m5 12 5 5 9-10"/>', star: '<path d="m12 4 2.4 5.2 5.6.6-4.200 3.800 1.200 5.600-5-2.900-5 2.900 1.200-5.600L4 9.800l5.600-.600z"/>'.replace(/(\.\d)00/g, '$1'), moon: '<path d="M19 14.500A8 8 0 0 1 9.500 5a8 8 0 1 0 9.500 9.500z"/>'.replace(/500/g, '5'), bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1h-15zM10 21h4"/>'.replace('500', '5'), plus: '<path d="M12 5v14M5 12h14"/>', kid: '<circle cx="12" cy="12" r="8"/><path d="M9 10h.01M15 10h.01M8.500 14a4.500 4.500 0 0 0 7 0"/>'.replace(/500/g, '5'), mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+  dice: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01"/>', funnel: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>', check: '<path fill="currentColor" stroke="none" d="M9 16.170 4.830 12l-1.420 1.410L9 19 21 7l-1.410-1.410z"/>', star: '<path d="m12 4 2.4 5.2 5.6.6-4.200 3.800 1.200 5.600-5-2.900-5 2.900 1.200-5.600L4 9.800l5.600-.600z"/>'.replace(/(\.\d)00/g, '$1'), moon: '<path d="M19 14.500A8 8 0 0 1 9.500 5a8 8 0 1 0 9.500 9.500z"/>'.replace(/500/g, '5'), bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1h-15zM10 21h4"/>'.replace('500', '5'), plus: '<path d="M12 5v14M5 12h14"/>', kid: '<circle cx="12" cy="12" r="8"/><path d="M9 10h.01M15 10h.01M8.500 14a4.500 4.500 0 0 0 7 0"/>'.replace(/500/g, '5'), mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
   lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>', mute: '<path d="M4 9v6h4l5 4V5L8 9zM16 10l5 5M21 10l-5 5"/>',
   pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>', get: '<path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/>', photo: '<path d="M4 7h4l2-2h4l2 2h4v12H4z"/><circle cx="12" cy="13" r="3"/>', info: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8v.010"/>' };
 /** What is typed in the search of the settings; other words people use for some of them. */
@@ -290,12 +292,18 @@ function addServer() {
     if (r.error) { t.className = 'srvsay bad'; t.textContent = r.error; return; } found = r; t.className = 'srvsay good'; t.textContent = `${r.name}: ${r.count.toLocaleString('en')} ${r.count === 1 ? 'title' : 'titles'} found, as ${r.user}.${r.downloads ? '' : ' It does not allow downloads.'}`; b.textContent = r.known ? 'Save again' : 'Save';
   };
 }
-/** The server in use is out of reach and another one answers: ask which one. Otherwise nobody is bothered. */
+/** Which server: asked at the very first start, and later only when the one in use is out of reach and another one answers. Otherwise it is changed in Settings. */
 let asked = false;
+const chose = () => { try { localStorage.setItem('porda.chosen', '1'); } catch {} };
 async function chooser() {
-  if (asked || kid() || closePlayer || shutSheet || (status.servers || 1) < 2 || document.hidden) return; let l; try { l = (await get('/api/servers')).servers; } catch { return; } const now = native.src?.() || (WEB ? 'main' : l.find((s) => s.now)?.id), me = l.find((s) => s.id === now); if ((me && me.on) || !l.some((s) => s.on) || shutSheet || closePlayer) return;
-  asked = true; const o = over('sheet mid', `<div role="dialog" aria-modal="true" aria-label="Choose a server"><button class="cross" aria-label="Close">${pic('<path d="M6 6l12 12M18 6 6 18"/>')}</button><h2>Choose a server</h2><p>${esc(me?.name || 'The last one')} does not answer on this Wi-Fi.</p><div class="srvs">${l.map((s) => serverRow(s, '', false)).join('')}</div></div>`);
-  $('.cross', o.d).onclick = () => o.close(); o.d.addEventListener('click', (e) => { const u = e.target.closest('[data-server]:not(:disabled)')?.dataset.server; if (u) server('use', u); });
+  if (asked || kid() || document.hidden) return; let first = false; try { first = !localStorage.getItem('porda.chosen'); } catch {}
+  if (first && ((status.servers || 1) > 1 || Object.keys(store.read('progress', {})).length)) { first = false; chose(); }   // not new here
+  if (!first && (status.servers || 1) < 2) return; if (closePlayer || shutSheet) return void (first && setTimeout(chooser, 5000));
+  let l; try { l = (await get('/api/servers')).servers; } catch { return; } const now = native.src?.() || (WEB ? 'main' : l.find((s) => s.now)?.id), me = l.find((s) => s.id === now);
+  if (asked || shutSheet || closePlayer || (!first && ((me && me.on) || !l.some((s) => s.on)))) return;
+  asked = true; const o = over('sheet mid', `<div role="dialog" aria-modal="true" aria-label="Choose a server"><button class="cross" aria-label="Close">${pic('<path d="M6 6l12 12M18 6 6 18"/>')}</button><h2>Choose a server</h2><p>${first ? 'Your films come from here. You can change it in Settings, App.' : `${esc(me?.name || 'The last one')} does not answer on this Wi-Fi.`}</p><div class="srvs">${l.map((s) => serverRow(s, '', false)).join('')}</div>${first ? `<div class="go"><button class="btn" data-more>${pic(ICONS.plus)}Add server</button></div>` : ''}</div>`);
+  $('.cross', o.d).onclick = () => { chose(); o.close(); };
+  o.d.addEventListener('click', (e) => { if (e.target.closest('[data-more]')) { chose(); return o.close(addServer); } const u = e.target.closest('[data-server]:not(:disabled)')?.dataset.server; if (!u) return; chose(); if (u === now) o.close(); else server('use', u); });
 }
 const PICKS = {
   voicelevel: Array.from({ length: 10 }, (_, i) => [String(i * 10 + 10), `${i * 10 + 10}%`]),
@@ -304,32 +312,32 @@ const PICKS = {
   subsize: [['75', 'Small'], ['100', 'Normal'], ['133', 'Large'], ['175', 'Very large']], subcolor: [['FFFFFF', 'White'], ['FFE14D', 'Yellow'], ['7CF5FF', 'Light blue'], ['8DF59B', 'Green']], subpos: [['0', 'Normal'], ['1', 'Higher'], ['2', 'Highest']], subback: [['0', 'None'], ['1', 'Half dark'], ['2', 'Black']], subedge: [['shadow', 'Shadow'], ['outline', 'Outline'], ['none', 'None']],
   deleteafter: [['0', 'Instantly'], ['1', 'After 1 hour'], ['6', 'After 6 hours'], ['12', 'After 12 hours'], ['24', 'After 1 day'], ['72', 'After 3 days'], ['168', 'After 7 days']],
   glass: [['auto', 'Auto'], ['full', 'Clear glass'], ['frost', 'Blur glass'], ['light', 'Off']],
-  connections: [['0', 'Auto (8)'], ['1', '1'], ['4', '4'], ['8', '8'], ['16', '16']],
+  parallel: ['1', '2', '3', '4', '5'].map((x) => [x, x]),
 };
 // name, accent, text on the accent, ground, raised, raised more, lines
 const THEMES = { light: ['Blue', '#64b5ff', '#06182b', '#0c0f14', '#161b23', '#212834', '#2b3340'], amber: ['Amber', '#f4b63f', '#1b1303', '#0c0f14', '#161b23', '#212834', '#2b3340'], red: ['Red', '#f2656c', '#240507', '#140c0e', '#22161a', '#302026', '#3f2a31'], blue: ['Navy', '#7f9dff', '#081235', '#0b0f1b', '#151b2c', '#1f2840', '#2b3653'], green: ['Emerald', '#3fc992', '#03190f', '#0a1310', '#14211c', '#1d2f28', '#294037'], graphite: ['Graphite', '#c9ced8', '#15181d', '#0f1012', '#1a1c20', '#26292e', '#34383f'] };
-const FACES = [['🦁', '#f7a12b', '#e4572e'], ['👑', '#2e86de', '#5f4bd8'], ['🦸', '#12a594', '#1b84d6'], ['🧕', '#3d5a80', '#1f7a6b'], ['👸', '#f39c4a', '#e0564f'], ['🐼', '#6c7a89', '#2f3b4a'], ['🦊', '#ff9f45', '#c44536'], ['🐯', '#ffc145', '#d9822b'], ['🤖', '#38b6c8', '#3056a8'], ['👻', '#8e7bef', '#4b3a9b'], ['🚀', '#3a6ea5', '#1b2a49'], ['⚽', '#39a86b', '#14573a']];
-const face = (v) => (v.avatar.startsWith('photo') ? `<img alt="" src="${WEB ? native.face(v.id) : `/avatar?who=${v.id || ''}&v=${v.avatar}`}">` : (([e, , b]) => `<i style="background:${b}">${e}</i>`)(FACES[+v.avatar] || FACES[0]));
+const face = (v) => (v.avatar.startsWith('photo') ? `<img alt="" src="${WEB ? native.face(v.id) : `/avatar?who=${v.id || ''}&v=${v.avatar}`}">` : character(+v.avatar || 0));
 /** The name with its red Z, wherever it is written. */
 const brand = () => { const n = status.name || 'Zinema'; return `<span class="brand"><i>${esc(n[0])}</i>${esc(n.slice(1))}</span>`; };
 const gb = (n) => (n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB');
 const lagged = () => { try { return !!localStorage.getItem('porda.lag'); } catch { return false; } };
-/** With Auto the glass goes when this device cannot keep up: three scrolls in which a third of the pictures came late. */
+/** With Auto clear glass becomes blur glass when this device cannot keep up: three scrolls in which a third of the pictures came late. */
 let strikes = 0, timing = 0, moves = 0;
 addEventListener('scroll', () => {
-  moves++; if (timing || closePlayer || document.hidden || document.body.classList.contains('lite') || JSON.parse(native.settings()).glass !== 'auto') return;
+  moves++; if (timing || closePlayer || document.hidden || document.body.classList.contains('frost') || JSON.parse(native.settings()).glass !== 'auto') return;
   const t = []; let last = 0; moves = 0; timing = requestAnimationFrame(function f(now) {
     if (last) t.push(now - last); last = now; if (t.length < 45 && now - (t.start ??= now) < 4000) { timing = requestAnimationFrame(f); return; }
     timing = 0; if (document.hidden || moves < 8 || t.length < 20) return;
     if (t.filter((x) => x > 28).length > t.length / 3) strikes++; else strikes = Math.max(0, strikes - 1);
-    if (strikes > 2) { try { localStorage.setItem('porda.lag', '1'); } catch {} dress(); say('Glass effect is off now, so that this device stays quick'); }
+    if (strikes > 2) { try { localStorage.setItem('porda.lag', '1'); } catch {} dress(); say('Blur glass from now on, so that this device stays quick'); }
   });
 }, { passive: true });
 /** Colours and avatar, as chosen in Settings. */
 function dress() {
   if (!native) return; const v = JSON.parse(native.settings()), t = THEMES[v.theme] || THEMES.light, st = document.documentElement.style;
   ['--amber', '--ink', '--bg', '--up', '--up2', '--line'].forEach((k, i) => st.setProperty(k, t[i + 1])); st.setProperty('--glow', t[1] + '2e');
-  document.body.classList.toggle('frost', v.glass === 'frost'); document.body.classList.toggle('lite', v.glass === 'light' || (v.glass === 'auto' && (lagged() || (navigator.deviceMemory || 4) < 4 || (navigator.hardwareConcurrency || 8) < 6))); $('meta[name=theme-color]').content = t[3];
+  const weak = lagged() || (navigator.deviceMemory || 4) < 4 || (navigator.hardwareConcurrency || 8) < 6, blur = v.glass === 'frost' || (v.glass === 'auto' && weak);
+  document.body.classList.toggle('frost', blur); document.body.classList.toggle('weak', blur && weak); document.body.classList.toggle('lite', v.glass === 'light'); dispatchEvent(new Event('glass')); $('meta[name=theme-color]').content = t[3];
   const m = $('#me'); if (m) { m.innerHTML = face(v); m.setAttribute('aria-label', (v.name ? v.name + ', ' : '') + 'settings'); }
 }
 /** A list to choose from, sliding up from the bottom. The Back button closes it. */
@@ -339,14 +347,14 @@ function leave(d) { d.inert = true; d.classList.add('out'); setTimeout(() => d.r
 function sheet(title, options, now, done) {
   const d = document.createElement('div'), from = document.activeElement; d.className = 'sheet'; let chosen;
   d.innerHTML = `<div role="dialog" aria-modal="true" aria-label="${esc(title)}"><h2>${esc(title)}</h2>${options.map(([k, t, s]) => `<button data-v="${esc(k)}" class="${k === now ? 'on' : ''}"><span>${esc(t)}${s ? `<small>${esc(s)}</small>` : ''}</span></button>`).join('')}</div>`;
-  history.pushState({ sheet: 1 }, ''); document.body.append(d); (d.querySelector('.on') || d.querySelector('button')).focus();
+  history.pushState({ sheet: 1, d: deep() + 1 }, ''); document.body.append(d); (d.querySelector('.on') || d.querySelector('button')).focus();
   shutSheet = () => { shutSheet = null; leave(d); from?.focus?.(); if (chosen !== undefined) done(chosen); };
   d.onclick = (e) => { const b = e.target.closest('button'); if (b) chosen = b.dataset.v; if (b || e.target === d) history.back(); };
 }
 /** Something on top of the page that the Back button closes. */
 function over(cls, html, from = document.activeElement) {
   const d = document.createElement('div'); d.className = cls; d.innerHTML = html; let then;
-  history.pushState({ sheet: 1 }, ''); document.body.append(d);
+  history.pushState({ sheet: 1, d: deep() + 1 }, ''); document.body.append(d);
   shutSheet = () => { shutSheet = null; leave(d); if (then) then(); else from?.focus?.(); };
   return { d, close: (f) => { then = f; history.back(); } };
 }
@@ -358,8 +366,13 @@ function prompt1(title, { value = '', note = '', max = 24, pin = false, save = '
 }
 const rename = (now, done) => prompt1('Your name', { value: now }, done);
 const FORGOT = WEB ? '' : '<button class="btn" type="button" data-forgot>Forgot</button>';
+/** What Smart download does, told when it is switched on. */
+function aboutSmart() {
+  const o = over('sheet mid', `<div class="smart" role="dialog" aria-modal="true" aria-label="Smart download"><h2>Smart download is on</h2><ol><li>Download an episode of a series and watch it from Downloads or its page.</li><li>Within a minute the next episode starts to download, if you are on the network of the server.</li><li>When you watch that one, the one after it comes, and so on.</li></ol><p class="note">Only for series, and only for episodes you downloaded. It keeps to your other download settings.</p><div class="go"><button class="btn save">OK</button></div></div>`);
+  $('.save', o.d).focus(); o.d.onclick = (e) => { if (e.target === o.d || e.target.closest('.save')) o.close(); };
+}
 function newPin(then) {
-  const next = (old) => prompt1('New PIN', { pin: true, max: 8, note: '4 to 8 digits. It is asked when someone leaves a kids profile.' }, (a) => prompt1('Type it once more', { pin: true, max: 8 }, (b) => { const m = a !== b ? 'The two were not the same' : native.person('pin', old, a); say(m || 'PIN saved'); if (!m) then?.(); }));
+  const next = (old) => prompt1('New PIN', { pin: true, max: 4, note: '4 digits. It is asked when someone leaves a kids profile.' }, (a) => prompt1('Type it once more', { pin: true, max: 4 }, (b) => { const m = a !== b ? 'The two were not the same' : native.person('pin', old, a); say(m || 'PIN saved'); if (!m) then?.(); }));
   if (people().pin) prompt1('Current PIN', { pin: true, max: 8, save: 'Next', extra: FORGOT }, next); else next('');
 }
 function switchTo(id) { const go = (pin) => { const m = native.person('switch', id, pin); if (m) say(m); }; if (people().kids && people().pin) prompt1('PIN to leave the kids profile', { pin: true, max: 8, save: 'Open', extra: FORGOT }, go); else go(''); }
@@ -450,7 +463,20 @@ const catNow = () => { const s = location.pathname.split('/'); return s[1] === '
 /** Which block of a long list is on the screen, and where: heights further up are only guessed, so pixels alone would miss the place. */
 const place = () => { const b = [...main.querySelectorAll('.block')], i = b.findIndex((x) => x.getBoundingClientRect().bottom > 120); return i < 0 ? null : [i, b[i].getBoundingClientRect().top]; };
 function settle([i, top], me, left = 24) { const b = main.querySelectorAll('.block')[i]; if (!b || me !== run || pressed) return; const off = b.getBoundingClientRect().top - top; if (Math.abs(off) > 1) scrollBy(0, off); if (left) requestAnimationFrame(() => settle([i, top], me, left - 1)); }
-function nav(url, replace) { if (!replace) history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history[replace ? 'replaceState' : 'pushState']({}, '', url); render(); }
+/** How many steps this page is away from the start. */
+const deep = () => history.state?.d || 0;
+function nav(url, replace) { if (!replace) history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history[replace ? 'replaceState' : 'pushState']({ d: deep() + (replace ? 0 : 1) }, '', url); render(); }
+/** A section of the bar always lies right above Home: going from one to the next leaves no trail, and Back from any of them is Home. */
+let bound = null;
+function section(url) {
+  const n = deep(); if (n === 1 && url === location.pathname + location.search) return render(); if (bound !== null) { bound = url; return; }
+  if (!n) { history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); bound = url; return land(); }
+  bound = url; history.go(-n); setTimeout(() => { if (bound !== null) land(); }, 600);
+}
+function land() { const url = bound; bound = null; history.replaceState(location.pathname === '/' ? { ...history.state, d: 0 } : { d: 0 }, '', '/'); if (url !== '/') history.pushState({ d: 1 }, '', url); render(); }
+/** One step back. False when there is none: then the phone leaves the app. */
+function back() { if (deep()) { history.back(); return true; } if (location.pathname === '/') return false; history.replaceState({ d: 0 }, '', '/'); render(); return true; }
+window.zback = back;
 /** Something new comes in softly. Without moving parts on phones where animations are switched off. */
 const calm = matchMedia('(prefers-reduced-motion:reduce)');
 function appear(l, up = 0, ms = 200) { if (calm.matches || document.hidden) return; for (const x of l) x?.animate?.([{ opacity: 0, transform: up ? `translateY(${up}px)` : 'none' }, { opacity: 1, transform: 'none' }], { duration: ms, easing: 'cubic-bezier(.2,.7,.3,1)' }); }
@@ -462,6 +488,18 @@ function ambient(id) {
   const i = new Image(); i.alt = ''; i.onload = () => { if (lit !== id) return i.remove(); i.classList.add('on'); setTimeout(() => old.forEach((x) => x.remove()), 700); }; i.onerror = () => i.remove(); i.src = WEB ? `/img/${id}?w=320` : `/frame/${id}?w=1600&soft=1`; box.append(i);
 }
 let unlively = null;
+/** Lists of films take the colours of what is on the screen, like Home does: of the film in the middle while scrolling, and of the next one now and then. */
+let tintWait = 0, tinted = null;
+const listed = () => /^\/(g|c|genre|search|recent|mylist|history|downloads)(\/|$)/.test(location.pathname);
+function tint(step) {
+  if (!native || !listed() || document.hidden || closePlayer) return;
+  const l = [...main.querySelectorAll('.card .pic img,.gtile img,.dl .pic img')].filter((x) => { const r = x.getBoundingClientRect(); return r.width && r.bottom > 120 && r.top < innerHeight - 60 && r.right > 0 && r.left < innerWidth; });
+  if (!l.length) return; const now = l.indexOf(tinted), off = (x) => { const r = x.getBoundingClientRect(); return Math.abs(r.top + r.height / 2 - innerHeight / 2) + Math.abs(r.left + r.width / 2 - innerWidth / 2) / 3; };
+  if (now >= 0 && !step) return; tinted = now >= 0 ? l[(now + 1) % l.length] : l.reduce((a, x) => (off(x) < off(a) ? x : a));
+  const id = /\/img\/([^?]+)/.exec(tinted.getAttribute('src') || '')?.[1]; if (id) ambient(id);
+}
+addEventListener('scroll', () => { clearTimeout(tintWait); tintWait = setTimeout(tint, 220); }, { passive: true });
+setInterval(() => { if (!calm.matches && !shutSheet && !pressed) tint(true); }, 7000);
 /** The row of big posters at the top of the home page: the one in the middle colours the page. */
 function startFlow() {
   const f = $('.flow', main), l = [...f.children]; let t = 0; const at = () => { const m = f.scrollLeft + f.clientWidth / 2; return l.reduce((a, x, i) => (Math.abs(x.offsetLeft + x.offsetWidth / 2 - m) < Math.abs(l[a].offsetLeft + l[a].offsetWidth / 2 - m) ? i : a), 0); };
@@ -477,7 +515,7 @@ for (const k of ['pointerup', 'pointercancel']) addEventListener(k, () => { setT
 async function render(y = 0) {
   const [, page = '', ...rest] = location.pathname.split('/'), p = new URLSearchParams(location.search);
   if (page === 'watch') return watch(rest);
-  closePlayer?.(); closePlayer = null; document.body.classList.toggle('insettings', !!native && page === 'settings'); if (page !== 'settings') setWords = '';
+  closePlayer?.(); closePlayer = null; leaveRoom(); document.body.classList.toggle('insettings', !!native && page === 'settings'); if (page !== 'settings') setWords = '';
   if (behind === location.href && main.innerHTML && page !== 't' && page !== '') { behind = null; return; }
   behind = null; const me = ++run, c = catNow();
   if (native && page !== 'search' && document.activeElement === q) q.blur();
@@ -487,7 +525,7 @@ async function render(y = 0) {
   drawNav();
   let html, then; try { after = null; html = await (pages[page || 'home'] || pages.home)(rest, p); then = after; } catch (e) { html = `<div class="page"><header><h1>Could not open this page</h1></header><p class="note">${esc(e.message === 'Failed to fetch' ? !WEB || native.shell ? 'The media server did not answer. Are you on your home network?' : 'The Zinema server is not running. Start it with start.bat, then reload.' : e.message)} <a href="/">Go to the home page</a></p></div>`; }
   if (me !== run) return;
-  watcher?.disconnect(); clearInterval(heroTimer); main.onclick = null; if (page !== 't' && page) ambient(''); const tabbed = !!$('.tabs', main); main.innerHTML = html; then?.(); measure();
+  watcher?.disconnect(); clearInterval(heroTimer); main.onclick = null; if (page !== 't' && page && !listed()) ambient(''); const tabbed = !!$('.tabs', main); main.innerHTML = html; then?.(); measure(); tinted = null; clearTimeout(tintWait); tintWait = setTimeout(tint, 60);
   const on = $('.chips .on', main); if (on && page !== 't') on.parentElement.scrollLeft = on.offsetLeft - 24;
   scrollTo(0, y); if (y && history.state?.b) settle(history.state.b, me); native?.ready?.();
   // A new page fades in, a new choice on the same page only changes its list; drawing the same page again moves nothing.
@@ -504,12 +542,12 @@ async function watch([id, fid]) {
   if (me !== run) return;
   if (!main.innerHTML) drawNav();
   const all = d.groups.flatMap((g) => g.files.map((f) => ({ ...f, group: g.name }))), pr = store.read('progress', {})[id];
-  const file = all.find((f) => f.id === (fid || (!pr?.done && pr?.f) || d.best)) || all.find((f) => f.id === d.best) || all[0], next = d.show ? all[all.indexOf(file) + 1] : null;
+  const file = all.find((f) => f.id === (fid || (!pr?.done && pr?.f) || d.best)) || all.find((f) => f.id === d.best) || all[0], next = d.show ? all[all.indexOf(file) + 1] : null, prev = d.show ? all[all.indexOf(file) - 1] : null;
   document.title = `${d.title} – ${status.name}`;
   fetch('/api/played?id=' + id, { method: 'POST' }).catch(() => {});
   const back = () => { if (history.state?.in) history.back(); else nav('/t/' + id, true); };
   closePlayer = openPlayer($('#player'), {
-    item: d, file, next, start: pr?.f === file.id && !pr.done ? pr.t : store.read('at', {})[file.id] || 0,
+    item: d, file, next, prev, start: pr?.f === file.id && !pr.done ? pr.t : store.read('at', {})[file.id] || 0,
     onClose: back, files: all, onOpen: (f) => { history.replaceState(history.state, '', `/watch/${id}/${f}`); render(); }, native: WEB ? native : null, onNext: () => { if (next) { history.replaceState(history.state, '', `/watch/${id}/${next.id}`); render(); } },
     onProgress(t, dur) {
       if (!dur) return; const end = t > dur * 0.95, all = store.read('progress', {}), eps = store.read('eps', {}), at = store.read('at', {});
@@ -534,7 +572,18 @@ function drawNav() {
     if (tab) { dock.style.setProperty('--n', n); dock.style.setProperty('--i', [...dock.querySelectorAll('a:not([hidden])')].findIndex((x) => x.dataset.tab === tab)); }
     if (tab) dock.querySelectorAll('a').forEach((x) => { const on = x.dataset.tab === tab; x.classList.toggle('on', on); on ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); });
   }
+  $('#back')?.classList.toggle('gone', at === '/' && !deep());
   document.querySelectorAll('.mine').forEach((m) => m.classList.toggle('on', at === m.getAttribute('href')));
+}
+if (native.shell) {   // in full screen the buttons of the window come down when the mouse touches the upper edge
+  const r = document.createElement('div'), cross = '<path d="M6 6l12 12M18 6 6 18"/>'; r.id = 'ribbon'; r.inert = true; r.innerHTML = `<span>Zinema</span><button data-w="min" aria-label="Minimize">${pic('<path d="M6 12h12"/>')}</button><button data-w="unfull" aria-label="Leave full screen">${pic('<rect x="5" y="9" width="10" height="10" rx="1.5"/><path d="M9 9V5h10v10h-4"/>')}</button><button data-w="close" aria-label="Close">${pic(cross)}</button>`;
+  document.body.append(r); let full = !!window.Shell.info().full; const show = (is) => { r.classList.toggle('show', is); r.inert = !is; if (is) $('span', r).textContent = document.title; };
+  r.onclick = (e) => { const w = e.target.closest('button')?.dataset.w; if (w) { show(false); native.act(w); } }; addEventListener('fullchange', (e) => { full = e.detail; show(false); });
+  addEventListener('mousemove', (e) => { if (full && e.clientY <= 1) show(true); else if (e.clientY > 56) show(false); }, { capture: true, passive: true }); document.documentElement.addEventListener('mouseleave', (e) => { if (e.clientY > 2) show(false); });
+}
+if (native.shell) {   // a browser and a phone have a Back button of their own, a window has not
+  const b = document.createElement('button'); b.id = 'back'; b.type = 'button'; b.setAttribute('aria-label', 'Back'); b.title = 'Back'; b.innerHTML = pic('<path d="m14.5 6-6 6 6 6"/>'); b.onclick = back; $('.bar').prepend(b);
+  addEventListener('keydown', (e) => { if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); back(); } }); addEventListener('mouseup', (e) => { if (e.button === 3) { e.preventDefault(); back(); } });
 }
 const navEl = $('#nav'), shut = () => navEl.querySelectorAll('.open').forEach((d) => { d.classList.remove('open'); d.firstChild.setAttribute('aria-expanded', 'false'); });
 const open = (d) => { shut(); d.classList.add('open'); d.firstChild.setAttribute('aria-expanded', 'true'); };
@@ -556,11 +605,13 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('#nav>div')) shut();
   const a = e.target.closest('a[href^="/"]'); if (!a || a.hasAttribute('download') || e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;
   e.preventDefault(); shut(); const u = a.getAttribute('href'); if (u.startsWith('/t/')) keepSearch();
+  if (a.matches('.round[aria-label=Back]') && deep()) return void back();
+  if (a.closest('#dock,#nav,.mine,.logo')) { q.blur(); return section(u); }
   if ('swap' in a.dataset) return nav(u, true);
   if (!WEB && u.startsWith('/watch/')) { const [, , id, fid = ''] = u.split('/'); native.play(id, fid); return; }
   if (u.startsWith('/watch/')) openFilm(u); else { q.blur(); nav(u); }
 });
-function openFilm(u) { behind = location.href; history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history.pushState({ in: 1 }, '', u); render(); }
+function openFilm(u) { behind = location.href; history.replaceState({ ...history.state, y: scrollY, b: place() }, ''); history.pushState({ in: 1, d: deep() + 1 }, '', u); render(); }
 addEventListener('openfilm', (e) => openFilm(e.detail));
 // The browser saves the file itself; the app puts it in its own Downloads page.
 function fetchFile(title, file) {
@@ -580,14 +631,14 @@ if (native) document.addEventListener('visibilitychange', () => { if (document.h
 let quiet = 0;
 function say(text, button, then, ms) { const t = $('#toast'); t.textContent = text; if (button) { const b = document.createElement('button'); b.textContent = button; b.onclick = () => { t.hidden = true; then(); }; t.append(b); } t.hidden = false; clearTimeout(quiet); t.classList.remove('out'); quiet = setTimeout(() => { t.classList.add('out'); quiet = setTimeout(() => { t.hidden = true; t.classList.remove('out'); }, 170); }, ms || (button ? 9000 : 3500)); }
 if (native) { document.body.classList.add('app'); $('.bar').insertAdjacentHTML('beforeend', '<a id="me" class="face" href="/settings/profile"></a>'); dress(); $('.mine').textContent = 'Watchlist'; $('.mine').insertAdjacentHTML('beforebegin', `${SAVES ? '<a class="mine dlink" href="/downloads">Downloads</a>' : ''}${WEB ? '<a class="mine dlink" href="/history">History</a>' : ''}`); if (WIDE) document.body.classList.add('wide'); if (WEB) document.body.classList.add('web'); if (WEB && !native.shell) document.body.classList.add('plain'); addEventListener('pordaback', () => { if (/^\/($|t\/|history)/.test(location.pathname)) render(scrollY); }); }
-addEventListener('popstate', (e) => { if (shutSheet) return shutSheet(); render(e.state?.y || 0); });
+addEventListener('popstate', (e) => { if (bound !== null) { shutSheet?.(); return land(); } if (shutSheet) return shutSheet(); render(e.state?.y || 0); });
 /** A newer version: a message in the middle of the screen. The cross puts this version away for good, Back only for now. */
 let offered = '';
 function offer() {
   const u = JSON.parse(native.update()); if (!u.ask || offered === u.name || people().kids) return;
   if (closePlayer || shutSheet) return void setTimeout(offer, 5000);   // not over a film or another question
   offered = u.name;
-  const o = over('sheet mid', `<div role="dialog" aria-modal="true" aria-label="New version"><button class="cross" aria-label="Close">${pic('<path d="M6 6l12 12M18 6 6 18"/>')}</button><h2>Zinema ${esc(u.name)}</h2><p></p><i class="meter"><i></i></i><button class="btn save"></button></div>`), b = $('.save', o.d);
+  const o = over('sheet mid', `<div role="dialog" aria-modal="true" aria-label="New version"><button class="cross" aria-label="Close">${pic('<path d="M6 6l12 12M18 6 6 18"/>')}</button><h2>Zinema version ${esc(u.name)}</h2><p></p><i class="meter"><i></i></i><button class="btn save"></button></div>`), b = $('.save', o.d);
   const draw = () => { if (!o.d.isConnected || o.d.inert) return clearInterval(t); const n = JSON.parse(native.update()), on = n.state === 'loading' || n.state === 'checking';
     $('p', o.d).textContent = { available: `A new version is ready${n.size ? ', ' + gb(n.size) : ''}.`, loading: `Downloading, ${n.progress}%`, ready: 'Downloaded. Android asks before it installs.', failed: n.error }[n.state] || '';
     $('.meter', o.d).style.visibility = on ? '' : 'hidden'; $('.meter i', o.d).style.width = n.progress + '%'; b.disabled = on; b.textContent = { ready: 'Install', failed: 'Try again' }[n.state] || 'Update'; };
@@ -656,8 +707,8 @@ async function refresh() {
 }
 const loop = () => setTimeout(async () => { await refresh(); loop(); }, status.syncing ? 3000 : 60000);
 for (const e of [$('#dock'), $('#search'), WIDE && $('#nav')]) lens(e);
-if (WIDE) { panes(); choices(); }
-if (dock) drop(dock, (a) => { q.blur(); nav(a.getAttribute('href')); });
+panes(WIDE); if (WIDE) choices();
+if (dock) drop(dock, (a) => { q.blur(); section(a.getAttribute('href')); });
 // The opening, once each time the website is opened.
 if (WEB && !sessionStorage.opened && !calm.matches) { sessionStorage.opened = 1; intro(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0c0f14', native.setting('introsound') === '1'); }
 await refresh(); render(); loop(); setTimeout(chooser, 4500); addEventListener('online', () => { asked = false; setTimeout(chooser, 2500); }); addEventListener('pordaback', () => setTimeout(chooser, 1500)); if (WEB) pullable(main);
