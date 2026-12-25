@@ -14,6 +14,12 @@ import java.io.File
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = App::class)
 class DeleteTest {
+    /** The app tidies up by itself when it starts; files made before that is over would look forgotten to it. */
+    @org.junit.Before fun quiet() { (RuntimeEnvironment.getApplication() as App).downloads; Thread.getAllStackTraces().keys.filter { it.name == "tidy" }.forEach { it.join(10_000) } }
+    @Test fun brokenListKeepsFilms() {
+        val app = RuntimeEnvironment.getApplication() as App; val film = File(app.downloads.places.phone, "film.mkv").apply { writeBytes(ByteArray(1000)); setLastModified(System.currentTimeMillis() - 3_600_000) }
+        File(app.filesDir, "downloads.json").writeText("[{\"id\":\"a\",\"tit"); Downloads(app).tidy(); assertTrue("film stays", film.exists())
+    }
     @Test fun afterWatching() {
         val app = RuntimeEnvironment.getApplication() as App; val dir = app.downloads.places.phone; val hour = 3_600_000L
         val l = JSONArray(); for (id in listOf("a", "b", "c")) { File(dir, "$id.mkv").writeBytes(ByteArray(1000)); l.put(JSONObject().put("id", id).put("title", "t").put("name", id).put("label", "").put("url", "http://127.0.0.1:9/x").put("file", "$id.mkv").put("size", 1000).put("got", 1000).put("state", "done")) }

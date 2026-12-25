@@ -40,6 +40,9 @@ class Genres(private val file: File, private val shipped: () -> InputStream? = {
     fun full(t: Title): Int = (of(t) ?: 0) or (if (t.cat == "documentary") DOCUMENTARY else if (t.cat.startsWith("animation")) ANIMATION else 0)
     @Synchronized fun add(t: Title, mask: Int) { load(); later[hash(key(t))] = mask; try { file.appendText(key(t) + "\t" + mask.toString(36) + "\n") } catch (e: IOException) { } }
 
+    /** What another server says about its own titles; nothing that is known already is changed. */
+    @Synchronized fun learn(l: List<Pair<Title, Int>>) { load(); val b = StringBuilder(); for ((t, m) in l) if (m != 0 && (of(t) ?: 0) == 0) { later[hash(key(t))] = m; b.append(key(t)).append('\t').append(m.toString(36)).append('\n') }; if (b.isNotEmpty()) try { file.appendText(b.toString()) } catch (e: IOException) { } }
+
     /** Asks for the newest titles that have none yet. @return how many were answered */
     fun fill(titles: List<Title>, most: Int, ask: (Title) -> Int): Int {
         var n = 0; val seen = HashSet<String>()

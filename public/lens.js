@@ -1,7 +1,8 @@
 // Clear glass: what lies behind stays sharp and only bends along the rim, like a thick pane does.
 // The bending is a picture in which red and green say how far each point is moved; the browser's own filter does the rest.
-const real = !!window.chrome || /Chrome\//.test(navigator.userAgent), made = new Map();
-let n = 0, svg = null;
+// Panes of the same size share one filter.
+const real = !!window.chrome || /Chrome\//.test(navigator.userAgent), filters = new Map(), size = new WeakMap();
+let svg = null;
 function map(w, h, r) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d'), d = g.createImageData(w, h), rim = Math.min(h * 0.42, 30);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -13,14 +14,30 @@ function map(w, h, r) {
   }
   g.putImageData(d, 0, 0); return c.toDataURL();
 }
+function filter(w, h, r) {
+  const id = `lens-${w}x${h}-${r}`; if (filters.has(id)) return id;
+  if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.style.cssText = 'position:absolute;pointer-events:none'; document.documentElement.append(svg); }
+  const t = document.createElement('template');
+  t.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="${map(w, h, r)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="m"/><feGaussianBlur in="SourceGraphic" stdDeviation="0.6" result="s"/><feDisplacementMap in="s" in2="m" scale="${Math.round(Math.min(h * 1.1, 74))}" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
+  const f = t.content.querySelector('filter'); svg.append(f); filters.set(id, f);
+  // Windows are resized and pages come and go: sizes nobody uses any more are let go.
+  if (filters.size > 120) { const used = new Set([...document.querySelectorAll('[data-lens]')].map((e) => e.dataset.lens)); for (const [k, x] of filters) if (!used.has(k) && k !== id) { x.remove(); filters.delete(k); } }
+  return id;
+}
 function make(el) {
-  const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight); if (!w || !h) return; const o = made.get(el); if (o.w === w && o.h === h) return; o.w = w; o.h = h;
-  const r = Math.min(h / 2, parseFloat(getComputedStyle(el).borderRadius) || 0), id = `lens${o.id}-${w}x${h}`;
-  if (!svg) { svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); svg.setAttribute('width', 0); svg.setAttribute('height', 0); svg.style.cssText = 'position:absolute;pointer-events:none'; document.body.append(svg); }
-  o.f?.remove(); const t = document.createElement('template');
-  t.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg"><filter id="${id}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="${map(w, h, r)}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="m"/><feGaussianBlur in="SourceGraphic" stdDeviation="1" result="s"/><feDisplacementMap in="s" in2="m" scale="${Math.round(Math.min(h * 1.1, 74))}" xChannelSelector="R" yChannelSelector="G"/></filter></svg>`;
-  o.f = t.content.querySelector('filter'); svg.append(o.f); el.style.setProperty('--lens', `url(#${id}) saturate(1.35) brightness(1.06)`);
+  const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight); if (!w || !h) return; const key = w + 'x' + h; if (size.get(el) === key) return; size.set(el, key);
+  const id = filter(w, h, Math.round(Math.min(h / 2, parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0))); el.dataset.lens = id; el.style.setProperty('--lens', `url(#${id}) saturate(1.35) brightness(1.06)`);
 }
 const watch = window.ResizeObserver ? new ResizeObserver((l) => l.forEach((e) => make(e.target))) : null;
 /** Gives an element that stays in place a pane of its own. */
-export function lens(el) { if (!el || !real || !watch || made.has(el)) return; made.set(el, { id: ++n }); watch.observe(el); }
+export function lens(el) { if (!el || !real || !watch || size.has(el)) return; size.set(el, ''); watch.observe(el); }
+
+/** On a PC everything that floats is a pane: labels, buttons, boxes, menus. Only what is on the screen costs anything. */
+const PANES = '.tag,.x,.act,.epi,.btn:not(.main):not(.save),.fnav,.chips button:not(.on),.tabs,.sets>div,.film .facts>*,.about .facts>span,.about .facts>a,.round,.setfind,.page select,.row>header a,.picks,.sheet>div,.sheet>form,#toast,#recent,.ctl,.menu,.level,.ptop .ib,.card.last .pic';
+export function everywhere() {
+  if (!real || !watch || !window.IntersectionObserver) return; const seen = new WeakSet(); let due = 0;
+  const near = new IntersectionObserver((l) => { for (const { target: e, isIntersecting: on } of l) { if (on) { lens(e); e.classList.add('pane'); } else e.classList.remove('pane'); } }, { rootMargin: '60px' });
+  // Panes inside panes stay plain: the outer one bends the light already.
+  const scan = () => { due = 0; for (const e of document.querySelectorAll(PANES)) if (!seen.has(e)) { seen.add(e); if (!e.parentElement?.closest('.sheet>*,.menu,.ctl,#dock,#recent,.sets>div,.fin')) near.observe(e); } };
+  new MutationObserver(() => { due ||= requestAnimationFrame(scan); }).observe(document.body, { childList: true, subtree: true }); scan();
+}

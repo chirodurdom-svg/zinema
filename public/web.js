@@ -3,10 +3,10 @@
 const shell = window.Shell || null;
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem('porda.' + k)) ?? d; } catch { return d; } }, write = (k, v) => { try { localStorage.setItem('porda.' + k, JSON.stringify(v)); } catch {} }, drop = (k) => localStorage.removeItem('porda.' + k);
 const OWN = { progress: {}, eps: {}, at: {}, list: [], watched: [], searches: [], tracks: {} }, PERSONAL = ['name', 'avatar', 'theme'];
-const PLAYER = { autonext: '1', fit: '0', speed: '1', skip: '10', audio: '', timeleft: '0', nightsound: '0', voicelevel: '60', boost: '1', bmute: '1', block: '1', bskip: '1', baudio: '1', bsubs: '1', bfit: '1', bmore: '1', bpip: '1', bsleep: '1', blist: '1', suboff: '0', subs: '', subsize: '100', subcolor: 'FFFFFF', subpos: '0', subback: '0', subedge: 'shadow' };
+const PLAYER = { autonext: '1', fit: '0', speed: '1', skip: '10', audio: '', timeleft: '0', nightsound: '0', voicelevel: '60', boost: '1', bmute: '1', block: '1', bskip: '1', baudio: '1', bsubs: '1', bfit: '1', bmore: '1', bpip: '1', preview: '1', bsleep: '1', blist: '1', suboff: '0', subs: '', subsize: '100', subcolor: 'FFFFFF', subpos: '0', subback: '0', subedge: 'shadow' };
 const OTHER = { theme: 'light', avatar: '0', name: '', glass: 'auto', hidewatched: '0', kidsanime: '0', autoupdate: '1', introsound: '1' };
 /** Rows of the Settings pages that only mean something on a phone. */
-const PHONE = ['pip', 'background', 'audiosync', 'preview', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'connections', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? ['github'] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
+const PHONE = ['pip', 'background', 'audiosync', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'connections', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? ['github'] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
 const who = () => read('people', { now: 'main', all: [{ id: 'main', kids: false }], pin: '' }), key = (k, p = who().now) => (p === 'main' ? k : p + ':' + k);
 const event = (n, detail) => dispatchEvent(new CustomEvent(n, { detail }));
 /** Keeps a child out, not a thief: whoever can open the browser's own tools can read everything here anyway. */
@@ -33,6 +33,15 @@ export const native = {
     if (what === 'pin') { if (w.pin && seal(a) !== w.pin) return 'That is not the current PIN'; if (!/^\d{4,8}$/.test(b)) return 'A PIN has 4 to 8 digits'; w.pin = seal(b); write('people', w); }
     return '';
   },
+  /** The server this browser looks at; empty is the one of the house. */
+  src: () => { const s = read('src', ''); return s === 'main' ? '' : s; }, forgetSrc: () => drop('src'),
+  async server(what, id) {
+    const post = async (u, o) => { const r = await fetch(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(o) }), j = await r.json(); if (j.error) throw new Error(j.error); return j; };
+    if (what === 'use') { write('src', id); location.assign('/'); }
+    if (what === 'save') { const { id: n } = await post('/api/server-save', { key: id }); write('src', n); location.assign('/'); }
+    if (what === 'remove') { await post('/api/server-remove', { id }); if (native.src() === id) { drop('src'); location.assign('/'); } } return '';
+  },
+  serverTry: async (url, user, pass) => (await fetch('/api/server-try', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url, user, pass }) })).json(),
   /** What a kids profile may see, as the server wants it. */
   only() { const w = who(); return w.all.find((x) => x.id === w.now)?.kids ? (setting('kidsanime') === '1' ? '2' : '1') : ''; },
   picture: () => photo, face: (id) => read(key('photo', id || who().now), ''),

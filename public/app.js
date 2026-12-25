@@ -1,8 +1,9 @@
 import { openPlayer, esc, get as ask, clock } from '/player.js';
 import { native as web } from '/web.js';
-import { lens } from '/lens.js';
+import { lens, everywhere as panes } from '/lens.js';
 import { intro } from '/intro.js';
-import { drop, lively } from '/touch.js';
+import { drop, lively, pullable } from '/touch.js';
+import { choices } from '/choices.js';
 const $ = (s, r = document) => r.querySelector(s), main = $('#main'), q = $('#q'), scope = $('#scope');
 let status = { cats: [] }, version = 0, run = 0, closePlayer = null, heroTimer = 0, watcher = null, behind = null;
 // In the Android app the pages are the same, but playing, progress and downloads belong to the phone.
@@ -10,7 +11,7 @@ const native = window.Native || web, WEB = !!native.web, wideScreen = matchMedia
 if (WEB) wideScreen.addEventListener('change', () => location.reload());
 /** The phone knows who is watching. The server does not, so the website says it with the question and marks the answer. */
 async function get(u) {
-  if (!WEB) return ask(u); const o = native.only(), a = await ask(o ? u + (u.includes('?') ? '&' : '?') + 'only=' + o : u), hide = native.setting('hidewatched') === '1', seen = new Set(store.read('watched', [])), p = store.read('progress', {}), h = /[?&]h=1/.test(u);
+  if (!WEB) return ask(u); const o = native.only(), more = [o && 'only=' + o, native.src() && 'src=' + native.src()].filter(Boolean).join('&'), a = await ask(more ? u + (u.includes('?') ? '&' : '?') + more : u), hide = native.setting('hidewatched') === '1', seen = new Set(store.read('watched', [])), p = store.read('progress', {}), h = /[?&]h=1/.test(u);
   const mark = (l, out) => { for (const i of l) if (seen.has(i.id) || p[i.id]?.done) i.seen = true; return out ? l.filter((i) => !i.seen) : l; };
   if (Array.isArray(a)) return mark(a); if (a.items) a.items = mark(a.items, h || (hide && u.startsWith('/api/list'))); if (a.rows) a.rows.forEach((x) => { x.items = mark(x.items, hide); }); if (a.like) mark(a.like); return a;
 }
@@ -50,13 +51,14 @@ if (WEB) main.addEventListener('scroll', (e) => { const s = e.target; if (!s.cla
 // ---- pages
 const pages = {
   async home() {
-    const seen = store.read('progress', {}), last = Object.entries(seen).filter(([, p]) => !p.done).sort((a, b) => b[1].at - a[1].at).slice(0, 20);
-    const [h, going] = await Promise.all([get('/api/home'), last.length ? get('/api/cards?ids=' + last.map((x) => x[0]).join()) : []]);
+    const seen = store.read('progress', {}), last = Object.entries(seen).filter(([, p]) => !p.done).sort((a, b) => b[1].at - a[1].at).slice(0, 60);   // some may belong to another server
+    const [h, every] = await Promise.all([get('/api/home'), last.length ? get('/api/cards?ids=' + last.map((x) => x[0]).join()) : []]);
+    const going = every.slice(0, 20);
     if (!h.hero.length && !h.rows.some((r) => r.items.length)) return `<div class="page"><h1>Getting the list of films</h1><p class="note">The first time takes about 15 seconds. This page fills in by itself.</p></div>`;
-    const flow = native && !native.tv() && h.hero.length > 2 ? [h.hero.at(-1), ...h.hero.slice(0, -1)] : null;   // the first one starts in the middle
+    const flow = !native.tv() && h.hero.length ? (h.hero.length > 2 ? [h.hero.at(-1), ...h.hero.slice(0, -1)] : h.hero) : null;   // the first one starts in the middle
     if (flow) after = () => startFlow();
     return (flow ? `<div class="flowbox"><section class="flow" aria-label="Highlights">${flow.map((i, n) => `<a class="fcard" href="/t/${i.id}" data-id="${i.id}" draggable="false"><div class="fin"><img alt="" draggable="false" ${n > 2 ? 'loading="lazy"' : ''} decoding="async" src="${art(i)}"><div><h2>${esc(i.title)}</h2><p>${[years(i), resName(i.res), i.audio].filter(Boolean).map(esc).join(' · ')}</p><button class="btn main" data-play="${i.id}">Play</button></div></div></a>`).join('')}</section>${WIDE ? `<button class="fnav l" aria-label="Previous film">${pic('<path d="m15 5-7 7 7 7"/>')}</button><button class="fnav r" aria-label="Next film">${pic(ICONS.right)}</button>` : ''}</div>` : `<section class="hero" aria-label="Highlights">${h.hero.map((i, n) => `<div class="slide ${n ? '' : 'on'}"><img alt="" ${n ? 'loading="lazy"' : ''} src="/frame/${i.id}?w=1600"><div class="in"><img alt="" src="/img/${i.id}?w=640&v=${i.art}2"><div><h1>${esc(i.title)}</h1><div class="facts">${facts(i)}</div><div class="go"><a class="btn main" href="/watch/${i.id}">Play</a><a class="btn" href="/t/${i.id}">Details</a></div></div></div></div>`).join('')}
-      <div class="dots">${h.hero.map((i, n) => `<button data-slide="${n}" class="${n ? '' : 'on'}" aria-label="${esc(i.title)}"><i></i></button>`).join('')}</div></section>`) + `${native ? `<div class="quick"><button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button></div>` : ''}`
+      <div class="dots">${h.hero.map((i, n) => `<button data-slide="${n}" class="${n ? '' : 'on'}" aria-label="${esc(i.title)}"><i></i></button>`).join('')}</div></section>`) + `${native ? `<div class="quick"><button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button>${(status.servers || 1) > 1 && !kid() ? `<a class="btn" href="/servers">${pic(ICONS.lines)}${esc(status.server || '')}</a>` : ''}</div>` : ''}`
       + row('Continue watching', going, '', (i) => { const p = seen[i.id]; return { progress: Math.max(2, Math.round((p.t / p.d) * 100)), href: `/watch/${i.id}/${p.f}`, remove: true }; })
       + h.rows.map((r) => row(r.title, r.items, r.more, { cat: !r.more?.startsWith('/c/') })).join('');
   },
@@ -142,7 +144,7 @@ const pages = {
     downloads: () => { const used = JSON.parse(native.downloads()).reduce((n, d) => n + d.got, 0), free = v.free;
       return block('Downloads', 'a', [['plain', 'storage', ICONS.folder, 'Storage', `${gb(used)} used by downloads${free >= 0 ? ` · ${gb(free)} free` : ''}`]], (free >= 0 ? `<div class="meter"><i style="width:${Math.max(1, (used / (used + free || 1)) * 100)}%"></i></div>` : '')
         + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('connections', ICONS.lines, 'Connections per file'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ...(v.autodelete === '1' ? [pick('deleteafter', ICONS.clock, 'When to delete')] : []), ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); },
-    app: () => block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], pick('glass', ICONS.drop, 'Glass effect', 'Auto turns it off on slow devices'), ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'sync', ICONS.reset, 'Look for new uploads', status.lastSync ? 'Last looked ' + new Date(status.lastSync).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : 'Not yet today'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, 'Version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
+    app: () => (who.kids ? '' : block('Server', 'a', [['do', 'server', ICONS.lines, 'Films come from', 'Change it or add one', status.server || 'DhakaFlix']])) + block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], pick('glass', ICONS.drop, 'Glass effect', 'Auto turns it off on slow devices'), ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'sync', ICONS.reset, 'Look for new uploads', status.lastSync ? 'Last looked ' + new Date(status.lastSync).toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' }) : 'Not yet today'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, 'Version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
       + (WEB && !native.shell ? block('Get the app', 'b', [['do', 'github', ICONS.get, 'GitHub', 'The Android app and the Windows app']]) : '') + block('Updates', 'b', [['switch', 'autoupdate', ICONS.reset, 'Check for updates automatically', ''], ['do', 'update', ICONS.get, 'Check for updates']]) };
     /** Every setting with these words in its name, explanation or heading, from all four pages at once. */
     const search = (t) => {
@@ -178,6 +180,7 @@ const pages = {
         if (!b || b.dataset.rowAct === 'plain') return; const { rowAct, key } = b.dataset, title = $('b', b).textContent;
         if (rowAct === 'pick') return sheet(title, PICKS[key].some((x) => x[0] === v[key]) ? PICKS[key] : [[v[key], v[key]], ...PICKS[key]], v[key], (x) => { native.set(key, x); if (key === 'glass') { try { localStorage.removeItem('porda.lag'); } catch {} dress(); } again(); });
         if (rowAct === 'place') return sheet(title, [...v.places.map((p) => [p.id, p.name, p.free >= 0 ? gb(p.free) + ' free' : '']), ['new', 'Pick a folder…', 'Files there also show in other apps, and stay when this app is removed']], v.place, (x) => { if (x === 'new') native.act('folder'); else { native.set('place', x); again(); } });
+        if (key === 'server') return nav('/servers');
         if (key === 'github') return void window.open('https://github.com/chirodurdom-svg/zinema/releases/latest', '_blank', 'noopener');
         if (key === 'pin') return newPin(again);
         if (key === 'addperson') return prompt1('Name of the new profile', {}, (n) => { say(native.person('add', '0', n) || 'Profile added'); again(); });
@@ -189,6 +192,15 @@ const pages = {
       };
     };
     return `<div class="page"><header class="sethead"><a class="round" href="/" aria-label="Back">${pic('<path d="m14.500 6-6 6 6 6"/>'.replace('500', '5'))}</a><h1>Settings</h1></header>${who.kids ? '' : `<form class="setfind" role="search">${pic('<circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/>')}<input id="setq" type="search" autocomplete="off" spellcheck="false" enterkeyhint="search" placeholder="Search settings" aria-label="Search settings" value="${esc(setWords)}"></form>`}<nav class="tabs four ${SAVES ? '' : 'three'}" aria-label="Settings" ${setWords.trim() ? 'hidden' : ''}>${Object.entries(tabs).map(([k, [t, i]]) => `<a href="/settings/${k}" data-swap class="${k === tab ? 'on' : ''}">${i}${t}</a>`).join('')}</nav><div id="setbody">${body()}</div><p class="ver">${brand()} ${esc(v.version)}</p></div>`;
+  },
+  // -- where the films come from
+  async servers() {
+    if (kid()) return pages.home(); const { servers: l } = await get('/api/servers'); known = l; const now = native.src?.() || (WEB ? 'main' : l.find((s) => s.now)?.id);
+    after = () => { main.onclick = async (e) => {
+      if (e.target.closest('#addserver')) return addServer(); if (e.target.closest('#again')) return render(scrollY);
+      const r = e.target.closest('[data-unserver]')?.dataset.unserver; if (r) { const s = l.find((x) => x.id === r); return sheet(`Remove ${s.name}?`, [['yes', 'Yes, remove'], ['no', 'Cancel']], '', async (x) => { if (x !== 'yes') return; const m = await server('remove', r); say(m || 'Server removed'); if (!m && r !== now) render(scrollY); }); }
+      const u = e.target.closest('[data-server]')?.dataset.server; if (u && u !== now) server('use', u); }; };
+    return `<div class="page"><header class="sethead"><a class="round" href="/settings/app" aria-label="Back">${pic('<path d="m14.5 6-6 6 6 6"/>')}</a><h1>Server</h1></header><section class="sets"><div>${l.map((s) => serverRow(s, now, true)).join('')}</div></section><div class="go"><button class="btn" id="addserver">${pic(ICONS.plus)}Add server</button><button class="btn" id="again">${pic(ICONS.reset)}Check again</button></div></div>`;
   },
   // -- every genre, and one of them
   async genre([id], p) { const g = GENRES.find((x) => x[0] === +id); if (!g || !native) return pages.home(); const n = new URLSearchParams(p); n.set('g', id); return listing(g[1], '', n); },
@@ -202,7 +214,7 @@ const pages = {
   },
   async mylist() {
     const ids = store.read('list', []), items = ids.length ? await get('/api/cards?ids=' + ids.join()) : [];
-    return `<div class="page">${native ? shelfTabs('/mylist') : '<header><h1>My list</h1></header>'}${items.length ? `<div class="grid">${items.map((i) => card(i)).join('')}</div>` : native ? empty(TAB.heart, 'Your watchlist is empty', 'Open a title and choose “Add to watchlist”.') : '<p class="note">Nothing here yet. Open a title and choose “Add to my list”.</p>'}</div>`;
+    return `<div class="page">${native.shell ? '<header><h1>Watchlist</h1></header>' : native ? shelfTabs('/mylist') : '<header><h1>My list</h1></header>'}${items.length ? `<div class="grid">${items.map((i) => card(i)).join('')}</div>` : native ? empty(TAB.heart, 'Your watchlist is empty', 'Open a title and choose “Add to watchlist”.') : '<p class="note">Nothing here yet. Open a title and choose “Add to my list”.</p>'}</div>`;
   },
   async search(_, p) {
     const text = p.get('q') || '', c = p.get('c') || '';
@@ -216,13 +228,13 @@ const pages = {
   },
   async t([id]) {
     const d = await get('/api/item?id=' + id), p = store.read('progress', {})[id], mine = store.read('list', []).includes(id), eps = store.read('eps', {});
-    const all = d.groups.flatMap((g) => g.files), many = all.length > 1; let cur = Math.max(0, d.groups.findIndex((g) => g.files.some((f) => f.id === p?.f)));
+    const all = d.groups.flatMap((g) => g.files), many = all.length > 1; const GETS = !d.noload; let cur = Math.max(0, d.groups.findIndex((g) => g.files.some((f) => f.id === p?.f)));
     const resume = p && !p.done && all.find((f) => f.id === p.f);
     const files = (g) => g.files.map((f, n) => `<a class="file" href="/watch/${id}/${f.id}"><span class="n">${d.show ? f.ep ?? n + 1 : n + 1}</span><span class="t">${esc(f.label)}${eps[f.id] ? `<i style="--p:${eps[f.id]}%"></i>` : ''}</span><span class="s z">${resName(f.res)}</span><span class="s">${size(f.size)}</span><button class="get" data-get="${f.id}" data-of="${id}" aria-label="Download ${esc(f.label)}" title="Download">${GET}</button></a>`).join('');
     const several = native && many;
     // In the app: one box for each episode, two beside each other when the names are short.
     const boxes = (g) => { const l = g.files.map((f, n) => { const m = /^(Season \S+) (Episode .+)$/.exec(f.label); return { f, small: m ? m[1] : d.show ? '' : `File ${n + 1}`, name: m ? m[2] : f.label }; });
-      return `<div class="eps ${l.some((x) => x.name.length > 26) ? 'long' : ''}">${l.map(({ f, small, name }) => `<a class="epi" href="/watch/${id}/${f.id}">${small ? `<small>${esc(small)}</small>` : ''}<b>${esc(name)}</b><span>${[resName(f.res), size(f.size)].filter(Boolean).join(' · ')}</span>${eps[f.id] ? `<i style="--p:${eps[f.id]}%"></i>` : ''}<button class="get" data-get="${f.id}" data-of="${id}" aria-label="Download ${esc(f.label)}">${GET}</button></a>`).join('')}</div>`; };
+      return `<div class="eps ${l.some((x) => x.name.length > 26) ? 'long' : ''}">${l.map(({ f, small, name }) => `<a class="epi" href="/watch/${id}/${f.id}">${small ? `<small>${esc(small)}</small>` : ''}<b>${esc(name)}</b><span>${[resName(f.res), size(f.size)].filter(Boolean).join(' · ')}</span>${eps[f.id] ? `<i style="--p:${eps[f.id]}%"></i>` : ''}${GETS ? `<button class="get" data-get="${f.id}" data-of="${id}" aria-label="Download ${esc(f.label)}">${GET}</button>` : ''}</a>`).join('')}</div>`; };
     const list = native ? boxes : files;
     after = () => { if (native) about(id); main.onclick = (e) => {
       if (e.target.closest('#season')) {
@@ -235,7 +247,7 @@ const pages = {
     if (native) ambient(id);
     return (native ? `<section class="film"><img class="art" alt="" src="${art(d)}"><div class="in"><h1>${esc(d.title)}</h1><div class="facts">${facts({ ...d, seasons: d.show ? d.groups.length : 0 })}<a href="/c/${d.cat}">${esc(d.catLabel)}</a></div>
       <a class="btn main" href="/watch/${id}${resume ? '/' + p.f : ''}">${resume ? `Resume${d.show ? ' ' + esc(short(resume)) : ''} at ${clock(p.t)}` : 'Play'}</a>
-      <div class="acts">${act(TAB.heart, 'Watchlist', `data-mine="${id}"`, mine)}${act(pic(ICONS.check), 'Watched', 'data-seen', isSeen(id))}${several ? act(GET, `Download<small>${d.show ? 'Choose a season' : 'Choose a file'}</small>`, 'id="season"') : act(GET, `Download<small>${size(all[0].size)}</small>`, `data-get="${all[0].id}" data-of="${id}"`)}</div></div></section>` : `<section class="head"><img class="bg" alt="" src="/frame/${id}?w=1600&soft=1"><div class="in"><div class="pic">${picture(d, 640)}</div><div><h1>${esc(d.title)}</h1><div class="facts">${facts({ ...d, seasons: d.show ? d.groups.length : 0 })}<a href="/c/${d.cat}">${esc(d.catLabel)}</a></div>
+      <div class="acts">${act(TAB.heart, 'Watchlist', `data-mine="${id}"`, mine)}${act(pic(ICONS.check), 'Watched', 'data-seen', isSeen(id))}${!GETS ? '' : several ? act(GET, `Download<small>${d.show ? 'Choose a season' : 'Choose a file'}</small>`, 'id="season"') : act(GET, `Download<small>${size(all[0].size)}</small>`, `data-get="${all[0].id}" data-of="${id}"`)}</div></div></section>` : `<section class="head"><img class="bg" alt="" src="/frame/${id}?w=1600&soft=1"><div class="in"><div class="pic">${picture(d, 640)}</div><div><h1>${esc(d.title)}</h1><div class="facts">${facts({ ...d, seasons: d.show ? d.groups.length : 0 })}<a href="/c/${d.cat}">${esc(d.catLabel)}</a></div>
       <div class="go"><a class="btn main" href="/watch/${id}${resume ? '/' + p.f : ''}">${resume ? `Resume${d.show ? ' ' + esc(short(resume)) : ''} at ${clock(p.t)}` : 'Play'}</a><button class="btn" data-mine="${id}">${mine ? `Remove from ${MINE}` : `Add to ${MINE}`}</button>${native ? `<button class="btn ${isSeen(id) ? 'ticked' : ''}" data-seen>${pic(ICONS.check)}<span>${isSeen(id) ? 'Watched' : 'Mark as watched'}</span></button>` : ''}${several ? '<button class="btn" id="season">Download</button>' : ''}${many ? '' : `<button class="btn" data-get="${all[0].id}" data-of="${id}">Download (${size(all[0].size)})</button>`}</div></div></div></section>`) + `
       <section class="about" id="about" hidden></section>
       ${many ? `<section class="files">${d.groups.length > 1 ? `<div class="chips">${d.groups.map((g, n) => `<button data-group="${n}" class="${n === cur ? 'on' : ''}">${esc(g.name || 'Main')}</button>`).join('')}</div>` : `<h2>${d.show ? 'Episodes' : 'Versions and parts'}</h2>`}<div id="files">${list(d.groups[cur])}</div></section>` : ''}
@@ -263,6 +275,28 @@ const ICONS = { right: '<path d="m9 5 7 7-7 7"/>', next: '<path d="M6 5v14l9-7zM
 /** What is typed in the search of the settings; other words people use for some of them. */
 let setWords = '';
 const ALSO = { autodelete: 'remove', deleteafter: 'remove', lock: 'fingerprint password security', nightsound: 'bgm night mode sound', pip: 'floating popup', bpip: 'floating popup', gseek: 'gesture', gtap: 'gesture forward', gbright: 'gesture', gvolume: 'gesture', introsound: 'intro music', place: 'folder sd card storage', connections: 'fast', alerts: 'notification', autoget: 'auto', backup: 'export', restore: 'import', tmdb: 'imdb cast', subcolor: 'colour', screenoff: 'battery background', wifi: 'mobile data' };
+/** The servers, on the phone and on the website alike. */
+let known = [];
+const serverRow = (s, now, bin) => `<div class="srv ${s.id === now ? 'now' : ''}"><button data-server="${s.id}" ${s.on || s.id === now ? '' : 'disabled'}><i class="lamp ${s.on ? 'lit' : ''}"></i><span><b>${esc(s.name)}</b><small>${s.on ? 'Available' : 'Not available on this Wi-Fi'}${s.url ? ` · ${esc(s.url.replace(/^https?:\/\//, '').replace(/\/emby$/, ''))}` : ''}${s.user ? ` · ${esc(s.user)}` : ''}</small></span>${s.id === now ? `<em>${pic(ICONS.check)}</em>` : ''}</button>${bin && !s.fixed ? `<button class="bin" data-unserver="${s.id}" aria-label="Remove ${esc(s.name)}">${TAB.bin}</button>` : ''}</div>`;
+/** @return what went wrong, or empty; the pages start again when the server in use changes */
+const server = async (what, id) => { try { return (await native.server(what, id)) || ''; } catch (e) { return e.message; } };
+const tryServer = (url, user, pass) => WEB ? native.serverTry(url, user, pass) : new Promise((ok) => { addEventListener('servertry', (e) => ok(JSON.parse(e.detail)), { once: true }); native.serverTry(url, user, pass); });
+function addServer() {
+  const o = over('sheet', `<form role="dialog" aria-modal="true" aria-label="Add server"><h2>Add server</h2><p class="note">The address of an Emby or Jellyfin server you may use.</p><input name="url" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="Address, like 192.168.1.5:8096" aria-label="Address"><input name="user" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="User name, if it asks for one" aria-label="User name"><input name="pass" type="password" autocomplete="off" placeholder="Password, if there is one" aria-label="Password"><p class="srvsay" role="status"></p><div class="go"><button class="btn" type="button" data-no>Cancel</button><button class="btn save">Check</button></div></form>`), f = $('form', o.d), b = $('.save', o.d), t = $('.srvsay', o.d); let found = null;
+  f.url.focus(); o.d.onclick = (e) => { if (e.target.closest('[data-no]')) o.close(); }; f.oninput = () => { found = null; t.textContent = ''; b.textContent = 'Check'; };
+  f.onsubmit = async (e) => {
+    e.preventDefault(); if (b.disabled) return; if (found) { b.disabled = true; const m = await server('save', found.key || ''); if (m) { t.textContent = m; b.disabled = false; } return; } if (!f.url.value.trim()) return f.url.focus();
+    b.disabled = true; t.className = 'srvsay'; t.textContent = 'Looking…'; let r; try { r = await tryServer(f.url.value, f.user.value, f.pass.value); } catch { r = { error: 'That did not work. Try again.' }; } if (!o.d.isConnected) return; b.disabled = false;
+    if (r.error) { t.className = 'srvsay bad'; t.textContent = r.error; return; } found = r; t.className = 'srvsay good'; t.textContent = `${r.name}: ${r.count.toLocaleString('en')} ${r.count === 1 ? 'title' : 'titles'} found, as ${r.user}.${r.downloads ? '' : ' It does not allow downloads.'}`; b.textContent = r.known ? 'Save again' : 'Save';
+  };
+}
+/** The server in use is out of reach and another one answers: ask which one. Otherwise nobody is bothered. */
+let asked = false;
+async function chooser() {
+  if (asked || kid() || closePlayer || shutSheet || (status.servers || 1) < 2 || document.hidden) return; let l; try { l = (await get('/api/servers')).servers; } catch { return; } const now = native.src?.() || (WEB ? 'main' : l.find((s) => s.now)?.id), me = l.find((s) => s.id === now); if ((me && me.on) || !l.some((s) => s.on) || shutSheet || closePlayer) return;
+  asked = true; const o = over('sheet mid', `<div role="dialog" aria-modal="true" aria-label="Choose a server"><button class="cross" aria-label="Close">${pic('<path d="M6 6l12 12M18 6 6 18"/>')}</button><h2>Choose a server</h2><p>${esc(me?.name || 'The last one')} does not answer on this Wi-Fi.</p><div class="srvs">${l.map((s) => serverRow(s, '', false)).join('')}</div></div>`);
+  $('.cross', o.d).onclick = () => o.close(); o.d.addEventListener('click', (e) => { const u = e.target.closest('[data-server]:not(:disabled)')?.dataset.server; if (u) server('use', u); });
+}
 const PICKS = {
   voicelevel: Array.from({ length: 10 }, (_, i) => [String(i * 10 + 10), `${i * 10 + 10}%`]),
   fit: [['0', 'Best fit'], ['1', 'Fit screen'], ['2', 'Fill'], ['3', '16:9'], ['4', 'Center']], speed: ['0.5', '0.75', '1', '1.25', '1.5', '2'].map((x) => [x, x + '×']), skip: ['5', '10', '15', '30'].map((x) => [x, x + ' sec']), holdspeed: ['1.5', '2', '3'].map((x) => [x, x + '×']),
@@ -351,7 +385,7 @@ function crop(stamp) {
   o.d.onclick = (e) => { const c = e.target.closest('[data-c]')?.dataset.c; if (c === 'no') o.close(); if (c === 'yes') { const k = base * zoom; native.crop(-x / k / img.naturalWidth, -y / k / img.naturalHeight, side / k / Math.min(img.naturalWidth, img.naturalHeight)); o.close(); } };
 }
 if (native) addEventListener('photopicked', () => { if (!shutSheet) crop(Date.now()); });
-const shelfTabs = (at) => `<nav class="tabs ${SAVES ? '' : 'two'}" aria-label="Your films">${[...(SAVES ? [['/downloads', 'Downloads', TAB.Downloads]] : []), ['/history', 'History', TAB.clock], ['/mylist', 'Watchlist', TAB.heart]].map(([u, t, i]) => `<a href="${u}" class="${u === at ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>`;
+const shelfTabs = (at) => `<nav class="tabs ${WEB ? 'two' : ''}" aria-label="Your films">${[...(SAVES ? [['/downloads', 'Downloads', TAB.Downloads]] : []), ['/history', 'History', TAB.clock], ...(native.shell ? [] : [['/mylist', 'Watchlist', TAB.heart]])].map(([u, t, i]) => `<a href="${u}" class="${u === at ? 'on' : ''}">${i}${t}</a>`).join('')}</nav>`;
 const empty = (icon, title, text) => `<div class="empty"><i>${icon}</i><h2>${title}</h2><p>${text}</p></div>`;
 const isSeen = (id) => store.read('watched', []).includes(id) || !!store.read('progress', {})[id]?.done;
 /** Rating, story and cast; the page is complete without them. */
@@ -359,7 +393,7 @@ async function about(id) {
   const me = run; let a; try { a = await get('/api/about?id=' + id); } catch { return; }
   const box = $('#about'); if (me !== run || !box || !(a.story || a.rating || a.cast?.length)) return;
   const time = a.minutes ? `${a.minutes >= 60 ? Math.floor(a.minutes / 60) + ' h ' : ''}${a.minutes % 60 ? (a.minutes % 60) + ' min' : ''}` : '';
-  box.innerHTML = `<div class="facts">${a.rating && a.votes > 4 ? `<b class="ring" style="--r:${a.rating * 10}%" aria-label="Rating ${a.rating.toFixed(1)} of 10"><span>${a.rating.toFixed(1)}</span></b>` : ''}${[time, ...(a.genres || [])].filter(Boolean).map((x) => { const g = native && GENRES.find((k) => k[1] === x); return g ? `<a href="/genre/${g[0]}">${esc(x)}</a>` : `<span>${esc(x)}</span>`; }).join('')}</div>${a.story ? `<p>${esc(a.story)}</p>` : ''}${a.by ? `<p class="by">Directed by <b>${esc(a.by)}</b></p>` : ''}${a.cast?.length ? `<ul>${a.cast.map((c) => `<li><b>${esc(c.name)}</b>${c.as ? `<span>${esc(c.as)}</span>` : ''}</li>`).join('')}</ul>` : ''}<small>Rating, story and cast: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</small>`;
+  box.innerHTML = `<div class="facts">${a.rating && a.votes > 4 ? `<b class="ring" style="--r:${a.rating * 10}%" aria-label="Rating ${a.rating.toFixed(1)} of 10"><span>${a.rating.toFixed(1)}</span></b>` : ''}${[time, ...(a.genres || [])].filter(Boolean).map((x) => { const g = native && GENRES.find((k) => k[1] === x); return g ? `<a href="/genre/${g[0]}">${esc(x)}</a>` : `<span>${esc(x)}</span>`; }).join('')}</div>${a.story ? `<p>${esc(a.story)}</p>` : ''}${a.by ? `<p class="by">Directed by <b>${esc(a.by)}</b></p>` : ''}${a.cast?.length ? `<ul>${a.cast.map((c) => `<li><b>${esc(c.name)}</b>${c.as ? `<span>${esc(c.as)}</span>` : ''}</li>`).join('')}</ul>` : ''}${a.from ? '' : `<small>Rating, story and cast: TMDB. This product uses the TMDB API but is not endorsed or certified by TMDB.</small>`}`;
   box.hidden = false; appear([box]);
 }
 const tools = (p, dice) => { const n = FILTER.filter((k) => p.get(k) && k !== 'k' && !(k === 'g' && location.pathname.startsWith('/genre/'))).length; return `<div class="quick"><button class="btn ${n ? 'ticked' : ''}" data-filter>${pic(ICONS.funnel)}Filter${n ? ` (${n})` : ''}</button>${dice ? `<button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button>` : ''}</div>`; };
@@ -402,9 +436,9 @@ async function listing(title, cat, p) {
 
 // ---- moving around
 let dock = null;
-if (!native.tv() && !WIDE) {   // phones: the sections sit in a bar at the bottom, under the thumb
+if (!native.tv() && (!WIDE || native.shell)) {   // phones and the Windows app: the sections sit in a bar at the bottom, under the thumb
   dock = document.createElement('nav'); dock.id = 'dock'; dock.setAttribute('aria-label', 'Sections'); document.body.classList.add('docked');
-  dock.innerHTML = [['Home', '/'], ['Movies', '/g/Movies'], ['Series', '/g/Series'], ['Animation', '/g/Animation'], ['Genre', '/g/Genre'], SAVES ? ['Downloads', '/downloads'] : ['Watchlist', '/mylist']].map(([t, u]) => `<a href="${u}" data-tab="${t}">${TAB[t]}<span>${t}</span></a>`).join('');
+  dock.innerHTML = [['Home', '/'], ['Movies', '/g/Movies'], ['Series', '/g/Series'], ['Animation', '/g/Animation'], ['Genre', '/g/Genre'], ...(SAVES ? [['Downloads', '/downloads']] : []), ...(WEB ? [['Watchlist', '/mylist']] : [])].map(([t, u]) => `<a href="${u}" data-tab="${t}">${TAB[t]}<span>${t}</span></a>`).join('');
   document.body.append(dock);
   // Out of the way only while the keyboard is really open. The Back key closes it without the search box losing its focus, so focus says nothing.
   let tall = innerHeight, wide = innerWidth;
@@ -432,7 +466,7 @@ let unlively = null;
 function startFlow() {
   const f = $('.flow', main), l = [...f.children]; let t = 0; const at = () => { const m = f.scrollLeft + f.clientWidth / 2; return l.reduce((a, x, i) => (Math.abs(x.offsetLeft + x.offsetWidth / 2 - m) < Math.abs(l[a].offsetLeft + l[a].offsetWidth / 2 - m) ? i : a), 0); };
   const go = (i, smooth) => f.scrollTo({ left: l[i].offsetLeft + l[i].offsetWidth / 2 - f.clientWidth / 2, behavior: smooth ? 'smooth' : 'instant' });
-  go(1); ambient(l[1].dataset.id); let touched = 0; unlively?.(); unlively = lively(f, go, at); const nudge = (d) => { touched = Date.now(); go((at() + d + l.length) % l.length, true); };
+  const first = l.length > 2 ? 1 : 0; go(first); ambient(l[first].dataset.id); let touched = 0; unlively?.(); unlively = lively(f, go, at); const nudge = (d) => { touched = Date.now(); go((at() + d + l.length) % l.length, true); };
   if ($('.fnav.l', main)) { $('.fnav.l', main).onclick = () => nudge(-1); $('.fnav.r', main).onclick = () => nudge(1); }
   f.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => f.isConnected && ambient(l[at()].dataset.id), 160); }, { passive: true }); f.addEventListener('pointerdown', () => { touched = Date.now(); }, { passive: true });
   if (!calm.matches) heroTimer = setInterval(() => { if (!document.hidden && !pressed && !shutSheet && scrollY < 300 && Date.now() - touched > 12000 && !$('.flow:hover', main)) go((at() + 1) % l.length, true); }, 7000);
@@ -496,7 +530,7 @@ function drawNav() {
   $('#nav').innerHTML = `<a href="/" class="${at === '/' ? 'on' : ''}">Home</a>${menu('Movies')}${menu('Series')}${menu('Animation')}<a href="/g/Genre" class="${at === '/g/Genre' || at.startsWith('/genre/') || ['documentary', 'shows', 'wrestling', 'tutorial'].includes(c) ? 'on' : ''}">Genre</a>`;
   if (dock) {
     let n = 0; dock.querySelectorAll('a').forEach((x) => { const t = x.dataset.tab, show = ['Home', 'Genre', 'Downloads', 'Watchlist'].includes(t) || !status.cats.length || group(t).length > 0; x.hidden = !show; n += show; }); dock.style.gridTemplateColumns = `repeat(${n},1fr)`;
-    const tab = at === '/' ? 'Home' : ['/downloads', '/history', '/mylist'].includes(at) ? (SAVES ? 'Downloads' : 'Watchlist') : at === '/g/Others' || at.startsWith('/genre/') ? 'Genre' : at.startsWith('/g/') ? decodeURIComponent(at.slice(3)) : c ? ['Movies', 'Series', 'Animation', 'Genre'].find((g) => group(g).some((x) => x.key === c)) : '';
+    const tab = at === '/' ? 'Home' : at === '/mylist' && WEB ? 'Watchlist' : ['/downloads', '/history', '/mylist'].includes(at) ? (SAVES ? 'Downloads' : 'Watchlist') : at === '/g/Others' || at.startsWith('/genre/') ? 'Genre' : at.startsWith('/g/') ? decodeURIComponent(at.slice(3)) : c ? ['Movies', 'Series', 'Animation', 'Genre'].find((g) => group(g).some((x) => x.key === c)) : '';
     if (tab) { dock.style.setProperty('--n', n); dock.style.setProperty('--i', [...dock.querySelectorAll('a:not([hidden])')].findIndex((x) => x.dataset.tab === tab)); }
     if (tab) dock.querySelectorAll('a').forEach((x) => { const on = x.dataset.tab === tab; x.classList.toggle('on', on); on ? x.setAttribute('aria-current', 'page') : x.removeAttribute('aria-current'); });
   }
@@ -613,6 +647,7 @@ if (native?.tv()) {
 // ---- keeping up with the servers
 async function refresh() {
   let s; try { s = await get('/api/status'); } catch { return; }
+  if (WEB && native.src() && s.src !== native.src()) { native.forgetSrc(); return refresh(); }   // that server was removed meanwhile
   const first = !version, empty = !status.titles, news = s.version !== version, more = s.fresh - (status.fresh || 0); status = s; version = s.version;
   if (first || !news) return news;
   if (closePlayer) return; drawNav();
@@ -621,7 +656,8 @@ async function refresh() {
 }
 const loop = () => setTimeout(async () => { await refresh(); loop(); }, status.syncing ? 3000 : 60000);
 for (const e of [$('#dock'), $('#search'), WIDE && $('#nav')]) lens(e);
+if (WIDE) { panes(); choices(); }
 if (dock) drop(dock, (a) => { q.blur(); nav(a.getAttribute('href')); });
 // The opening, once each time the website is opened.
 if (WEB && !sessionStorage.opened && !calm.matches) { sessionStorage.opened = 1; intro(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0c0f14', native.setting('introsound') === '1'); }
-await refresh(); render(); loop();
+await refresh(); render(); loop(); setTimeout(chooser, 4500); addEventListener('online', () => { asked = false; setTimeout(chooser, 2500); }); addEventListener('pordaback', () => setTimeout(chooser, 1500)); if (WEB) pullable(main);

@@ -7,7 +7,7 @@ import java.io.IOException
 import java.net.URLEncoder
 
 /** Rating, story and cast from themoviedb.org, with the key the owner put in Settings. Without a key, or when the site cannot be reached, the title page simply goes without. */
-class About(private val dir: File, private val key: () -> String, private val base: String = "https://api.themoviedb.org/3") {
+class About(private val dir: File, private val key: () -> String, private val base: String = "https://api.themoviedb.org/3", private val emby: () -> Emby? = { null }) {
     private fun ask(path: String): JSONObject {
         val k = key().trim(); val token = k.length > 40   // the long one is a read access token, the short one an API key
         val c = Net.open(base + path + if (token) "" else (if (path.contains('?')) "&" else "?") + "api_key=" + URLEncoder.encode(k, "UTF-8"), 9000)
@@ -22,10 +22,10 @@ class About(private val dir: File, private val key: () -> String, private val ba
     fun test(): String = try { ask("/configuration"); "" } catch (e: IOException) { if (e.message == "key") "TMDB does not know this key." else "TMDB cannot be reached now. The key is kept and tried again later." } catch (e: Exception) { "TMDB gave an answer that could not be read." }
 
     fun of(t: Title): String {
-        if (key().isBlank()) return "{}"
+        val own = t.host.startsWith("@"); if (key().isBlank() && !own) return "{}"
         val f = File(dir, t.id + ".json"); val age = System.currentTimeMillis() - f.lastModified()
         if (f.exists()) try { val s = f.readText(); val days = if (s.length > 5) 30L else 3L; if (days * 86_400_000L > age) return s } catch (e: IOException) { }
-        val out = try { find(t) } catch (e: Exception) { return "{}" }   // not kept: asked again next time
+        val out = try { (if (own) emby()?.about(t) else null)?.takeIf { it.length > 5 } ?: if (key().isBlank()) return "{}" else find(t) } catch (e: Exception) { return "{}" }   // not kept: asked again next time
         try { dir.mkdirs(); f.writeText(out); dir.listFiles()?.let { l -> if (l.size > 600) l.sortedBy { it.lastModified() }.take(200).forEach { it.delete() } } } catch (e: IOException) { }
         return out
     }

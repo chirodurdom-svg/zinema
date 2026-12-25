@@ -19,7 +19,9 @@ class App : Application() {
     lateinit var gate: Gate; private set
     lateinit var about: About; private set
     lateinit var genres: Genres; private set
-    val ready = CountDownLatch(1)
+    lateinit var servers: Servers; private set
+    @Volatile var ready = CountDownLatch(1); private set
+    private var reader: Emby? = null
     val isTv: Boolean by lazy { (getSystemService(Context.UI_MODE_SERVICE) as UiModeManager).currentModeType == Configuration.UI_MODE_TYPE_TELEVISION || packageManager.hasSystemFeature("android.software.leanback") }
     val version: String by lazy { try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" } }
     lateinit var health: Health; private set
@@ -34,15 +36,24 @@ class App : Application() {
         }
         settings = Settings(this); profiles = Profiles(this, settings); settings.who = profiles.current.id
         store = Store(filesDir, settings.who)
-        gate = Gate(this); about = About(File(cacheDir, "about2"), { settings["tmdb"].ifEmpty { getString(R.string.tmdb) } })
+        servers = Servers(File(filesDir, "servers.json")); gate = Gate(this); about = About(File(cacheDir, "about2"), emby = { reader }, key = { settings["tmdb"].ifEmpty { getString(R.string.tmdb) } })
         downloads = Downloads(this)
         updates = Updates(this)
-        library = Library(File(filesDir, "library"), name = getString(R.string.app_name), snapshot = { (assets.list("library") ?: emptyArray()).map { n -> Pair(n, { assets.open("library/$n") }) } })
-        genres = Genres(File(filesDir, "genres.tsv")) { try { assets.open("genres.tsv") } catch (e: java.io.IOException) { null } }; library.genres = genres
-        library.plays = { store.plays(it) }; library.watched = { store.watched() }; library.hideWatched = { settings.on("hidewatched") }; library.only = profiles.sections()
-        Episodes.plan(this)
-        thread(name = "library") { try { library.load() } finally { ready.countDown() } }
+        genres = Genres(File(filesDir, "genres.tsv")) { try { assets.open("genres.tsv") } catch (e: java.io.IOException) { null } }
+        open(); Episodes.plan(this)
     }
+
+    /** The library of the server in use. Each server keeps its own list on the phone. */
+    private fun open() {
+        val s = servers.current; val latch = CountDownLatch(1); ready = latch; reader = if (s.kind == "emby") Emby(s).also { it.device = servers.device; it.renewed = { x -> servers.put(x) } } else null
+        val l = if (s.id == Servers.HOME) Library(File(filesDir, "library"), name = getString(R.string.app_name), snapshot = { (assets.list("library") ?: emptyArray()).map { n -> Pair(n, { assets.open("library/$n") }) } }) else Library(File(filesDir, "library-" + s.id), emby = reader, name = getString(R.string.app_name))
+        l.serverName = s.name; l.howMany = { servers.all.size }; l.genres = genres
+        l.plays = { store.plays(it) }; l.watched = { store.watched() }; l.hideWatched = { settings.on("hidewatched") }; l.only = profiles.sections()
+        library = l; thread(name = "library") { try { l.load() } finally { latch.countDown() } }
+    }
+    /** Another server: the pages start again with its films. */
+    fun useServer(id: String): Boolean { if (!servers.use(id)) return false; open(); refresh(true); return true }
+    fun removeServer(id: String): Boolean { val was = servers.current.id == id; if (!servers.remove(id)) return false; File(filesDir, "library-$id").deleteRecursively(); if (was) open(); return true }
 
     /** Another person, or other rules for the kids profile: everything personal is read again. */
     fun applyProfile() { settings.who = profiles.current.id; store.use(settings.who); library.only = profiles.sections(); library.played() }

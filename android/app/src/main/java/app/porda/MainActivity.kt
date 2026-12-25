@@ -158,6 +158,7 @@ class MainActivity : Activity() {
                 "status" -> { app.refresh(); l.status() }
                 "home" -> l.home()
                 "genres" -> l.genres()
+                "servers" -> app.servers.json()
                 "list" -> l.list(q("cat"), q("sub"), q("sort"), q("page").toIntOrNull() ?: 0, filter(q))
                 "random" -> l.random(q("cat"), filter(q), app.store.recent()) { app.about.similar(it) }
                 "about" -> l.shown.byId[q("id")]?.let { app.about.of(it) } ?: "{}"
@@ -216,6 +217,7 @@ class MainActivity : Activity() {
     private fun toast(s: String) = android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show()
     private fun screenOff() = (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
 
+    @Volatile private var tried: Source? = null
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
@@ -240,6 +242,26 @@ class MainActivity : Activity() {
             "switch" -> if (app.profiles.switch(a, b)) { runOnUiThread { paint(); web?.loadUrl("$HOME/") }; "" } else "That is not the PIN."
             "pin" -> app.profiles.setPin(a, b)
             else -> ""
+        }
+        /** Servers: "use" and "remove" with an id, "save" for the one that was just tried. */
+        @JavascriptInterface fun server(what: String, id: String): String {
+            if (app.profiles.current.kids) return "Not in a kids profile."
+            when (what) {
+                "use" -> if (app.useServer(id)) runOnUiThread { web?.loadUrl("$HOME/") } else return "This server is in use already."
+                "remove" -> { val was = app.servers.current.id == id; if (!app.removeServer(id)) return "This server cannot be removed."; if (was) runOnUiThread { web?.loadUrl("$HOME/") } }
+                "save" -> { val s = tried ?: return "Check the server first."; tried = null; app.servers.put(s); app.useServer(s.id); runOnUiThread { web?.loadUrl("$HOME/") } }
+            }
+            return ""
+        }
+        /** Looks at a server and signs in. The answer comes as the event "servertry". */
+        @JavascriptInterface fun serverTry(address: String, user: String, pass: String) {
+            if (app.profiles.current.kids) return; tried = null
+            kotlin.concurrent.thread(name = "servertry") {
+                val o = org.json.JSONObject()
+                try { val s = Emby.signIn(Emby.look(address), user, pass, app.servers.device); val n = Emby(s).count(); if (n == 0) throw Emby.Problem("${s.name} answers, but this user sees no films there."); tried = s; o.put("name", s.name).put("user", s.user).put("count", n).put("downloads", s.save).put("known", app.servers.all.any { it.id == s.id }) }
+                catch (e: Emby.Problem) { o.put("error", e.message) } catch (e: Throwable) { o.put("error", "The server gave an answer that could not be read.") }
+                runOnUiThread { web?.evaluateJavascript("dispatchEvent(new CustomEvent('servertry',{detail:${org.json.JSONObject.quote(o.toString())}}))", null) }
+            }
         }
         /** The key goes one way: the pages can set it, never read it. */
         @JavascriptInterface fun tmdb(key: String): String { if (app.profiles.current.kids) return ""; val k = key.trim(); if (k.isNotEmpty() && !k.matches(Regex("[A-Za-z0-9._-]{20,600}"))) return "This does not look like a TMDB key."; app.settings["tmdb"] = k; File(cacheDir, "about2").listFiles()?.forEach { it.delete() }; return if (k.isEmpty()) "" else app.about.test() }

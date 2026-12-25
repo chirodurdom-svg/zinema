@@ -108,6 +108,9 @@ object Parse {
         return Name(title, year, end, rank)
     }
 
+    /** A cinema recording, and what the name says about its languages. */
+    fun traits(name: String): Pair<Boolean, String> = Pair(CAM.containsMatchIn(name), AUDIO.find(name)?.value ?: "")
+
     fun res(s: String): Int = RES.find(s)?.groupValues?.get(1)?.toInt() ?: if (K4.containsMatchIn(s)) 2160 else 0
 
     private val B1 = Regex("^(Anime-)?TV Series\\s*", RegexOption.IGNORE_CASE)

@@ -44,3 +44,17 @@ export function lively(row, go, at) {
   row.addEventListener('click', (e) => { if (pull) { e.preventDefault(); e.stopPropagation(); } }, true);
   return () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('blur', up); };
 }
+
+/** Rows of cards that the mouse can take hold of: they follow the hand and glide on when let go. A pull never opens a film. */
+export function pullable(root) {
+  if (!matchMedia('(hover:hover)').matches) return; let s = null, x0 = 0, s0 = 0, lx = 0, lt = 0, v = 0, on = false, glide = 0, moved = false;
+  root.addEventListener('dragstart', (e) => { if (e.target.closest?.('.strip')) e.preventDefault(); });
+  root.addEventListener('pointerdown', (e) => { cancelAnimationFrame(glide); moved = false; const r = e.pointerType === 'mouse' && !e.button && e.target.closest('.strip'); if (!r || r.scrollWidth <= r.clientWidth) return; s = r; on = false; x0 = lx = e.clientX; s0 = r.scrollLeft; lt = e.timeStamp; v = 0; });
+  const end = () => {
+    if (!s) return; const r = s; s = null; if (!on) return; on = false; r.classList.remove('pull'); setTimeout(() => { moved = false; }, 40); if (Math.abs(v) < 0.05 || calm.matches) return;
+    let last = 0, at = r.scrollLeft; const step = (n) => { const d = last ? Math.min(40, n - last) : 16; last = n; at -= v * d; r.scrollLeft = at; v *= 0.996 ** d; if (Math.abs(v) > 0.02 && at > 0 && at < r.scrollWidth - r.clientWidth) glide = requestAnimationFrame(step); }; glide = requestAnimationFrame(step);
+  };
+  addEventListener('pointermove', (e) => { if (!s) return; if (!e.buttons) return end(); const d = e.clientX - x0; if (!on) { if (Math.abs(d) < 6) return; on = moved = true; s.classList.add('pull'); } const dt = Math.max(1, e.timeStamp - lt); v = 0.65 * v + (0.35 * (e.clientX - lx)) / dt; if (e.timeStamp - lt > 90) v = 0; lx = e.clientX; lt = e.timeStamp; s.scrollLeft = s0 - d; }, { passive: true });
+  addEventListener('pointerup', (e) => { if (e.timeStamp - lt > 90) v = 0; end(); }); addEventListener('blur', end);
+  root.addEventListener('click', (e) => { if (moved && e.target.closest('.strip')) { e.preventDefault(); e.stopPropagation(); moved = false; } }, true);
+}

@@ -21,7 +21,7 @@ class Images(private val dir: File) {
         slots.acquire()
         try {
             if (f.length() > 0) return f
-            val raw = fetch("http://${t.host}${t.poster}")
+            val raw = fetch(Servers.url(t.host, t.poster))
             val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(raw, 0, raw.size, o)
             if (o.outWidth <= 0) throw IOException("not a picture")

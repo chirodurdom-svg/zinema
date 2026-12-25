@@ -185,7 +185,7 @@ class PlayerActivity : Activity() {
                     else {
                         if (start.isEmpty()) start = app.store.lastFile(title).takeIf { f -> !app.store.isDone(title) && t.files.any { it.id == f } } ?: app.library.best(t)
                         t.files.map { f -> Clip(f.id, title, t.title, if (t.show || t.n > 1) Parse.full(f.group, f.label) else if (t.year > 0) t.year.toString() else "",
-                            d.local(f.id) ?: Uri.parse("http://${t.host}${f.href}"), f.subs.map { Uri.parse("http://${t.host}${it.href}") }, if (f.res > 0) f.res else if (t.files.size == 1) t.res else 0, f.group) }
+                            d.local(f.id) ?: Uri.parse(Servers.url(t.host, f.href)), f.subs.map { Uri.parse(Servers.url(t.host, it.href)) }, if (f.res > 0) f.res else if (t.files.size == 1) t.res else 0, f.group) }
                     }
                 }
             } catch (e: Exception) { emptyList() }
@@ -535,6 +535,14 @@ class PlayerActivity : Activity() {
         for (v in listOf(0.5f, 1f, 1.25f, 1.5f, 2f)) line.addView(text(if (v == 1f) "1×" else name(v), 13f, bold = true).apply { gravity = Gravity.CENTER; isClickable = true; isFocusable = true; setOnClickListener { use(v) }; chips.add(Pair(v, this)) }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
         menu.addView(line, LinearLayout.LayoutParams(-1, -2)); slide.progress = (speed.coerceIn(0.25f, 2f) * 20).roundToInt() - 5; label.text = name(speed); for ((v, t) in chips) { val on = abs(v - speed) < 0.01f; t.background = chip(on); t.setTextColor(if (on) 0xFF0C0F14.toInt() else Color.WHITE) }
     }
+    /** A name with a switch at its end. */
+    private fun toggleRow(name: String, on: Boolean, act: (Boolean) -> Unit) = menu.addView(android.widget.Switch(this).apply {
+        text = name; isChecked = on; textSize = 16f; setTextColor(Color.WHITE); typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL); background = touch(); minHeight = dp(52); setPadding(dp(16), dp(6), dp(14), dp(6)); isFocusable = true
+        fun pillShape(c: Int, w: Int, h: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(h) / 2f; setSize(dp(w), dp(h)) }
+        trackDrawable = StateListDrawable().apply { addState(intArrayOf(android.R.attr.state_checked), pillShape(LINE, 48, 28)); addState(intArrayOf(), pillShape(0x4DFFFFFF, 48, 28)) }
+        thumbDrawable = android.graphics.drawable.InsetDrawable(pillShape(Color.WHITE, 22, 22), dp(3)); trackTintList = null; thumbTintList = null; switchMinWidth = dp(48); showText = false
+        setOnCheckedChangeListener { v, x -> v.post { act(x) } }
+    }, LinearLayout.LayoutParams(-1, -2))
     /** How strong Clean voice is; heard while the finger moves. */
     private fun voiceBar() {
         val label = text("", 14f, DIM).apply { setPadding(dp(16), dp(2), dp(12), 0) }
@@ -592,7 +600,7 @@ class PlayerActivity : Activity() {
             }
             "more" -> {
                 head("Speed"); speedBar()
-                head("Sound"); pick("Clean voice", set.on("nightsound")) { set["nightsound"] = if (set.on("nightsound")) "0" else "1"; reload() }; if (set.on("nightsound")) voiceBar()
+                head("Sound"); toggleRow("Clean voice", set.on("nightsound")) { on -> set["nightsound"] = if (on) "1" else "0"; reload(); drawMenu() }; if (set.on("nightsound")) voiceBar()
                 val t = clips.getOrNull(at)?.title; if (t != null && !behind) { val fixed = app.store.track(t, "d") == "soft"; head("Picture"); pick("Fix wrong colours", fixed) { app.store.track(t, "d", if (fixed) "" else "soft"); reload() } }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }

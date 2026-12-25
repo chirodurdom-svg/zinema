@@ -1,6 +1,6 @@
 # Zinema
 
-An Android app and a home website for watching films and series from the media servers of a local network (h5ai file lists). It finds titles, posters, seasons and episodes by itself, keeps the list up to date, and plays every file as it is.
+An Android app and a home website for watching films and series from the media servers of a local network (h5ai file lists and Emby). It finds titles, posters, seasons and episodes by itself, keeps the list up to date, and plays every file as it is.
 
 The same pages also come as an app for Windows 10 and 11.
 
@@ -26,6 +26,7 @@ Android 7 or newer. No account, no computer needed. Install new versions over th
 - Bottom bar: Home, Movies, Series, Animation, Genre, Downloads
 - Search while you type, across everything or inside the open section, with help for small spelling mistakes
 - Filter by year, quality, dual audio and more; suggestions from what you watched; search by voice
+- Other servers: add an Emby server you may use (Jellyfin should work too, but is not tried yet), and change between them in **Settings, App**
 - Rating, story and cast from [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
 - Looks for new uploads when it opens, and every 10 minutes while it is open
 

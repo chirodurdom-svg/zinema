@@ -52,6 +52,10 @@ class Downloads(private val context: Context) {
         } catch (e: Exception) { true }
     }
     val places = Places(context, context.app.settings)
+    /** False once the list could not be read, and from then on: files no download knows may then be films of somebody. */
+    private var known: Boolean
+        get() = prefs.getBoolean("known", true)
+        set(v) { prefs.edit().putBoolean("known", v).apply() }
     private val notes = File(context.filesDir, "parts").also { it.mkdirs() }
     fun note(d: Download) = File(notes, d.id)
 
@@ -66,7 +70,7 @@ class Downloads(private val context: Context) {
                 if (d.state == "running") d.state = "queued"   // the phone was switched off in between: goes on when the app opens
                 all.add(d)
             }
-        } catch (e: Exception) { }
+        } catch (e: Exception) { if (store.exists()) known = false }
         kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { try { tidy(); expire() } catch (e: Throwable) { } }
     }
 
@@ -78,6 +82,7 @@ class Downloads(private val context: Context) {
     /** Leaves nothing behind: unfinished deletions, and files in the app's own folders that no download knows. */
     fun tidy() {
         for (w in bin) remove(w)
+        if (!known) return   // the list could not be read: every film would look forgotten
         val mine = synchronized(this) { all.map { it.file }.toSet() }; val ids = synchronized(this) { all.map { it.id }.toSet() }
         for (d in places.own()) d.listFiles()?.forEach { if (it.isFile && it.path !in mine && System.currentTimeMillis() - it.lastModified() > 600_000) it.delete() }
         notes.listFiles()?.forEach { if (it.name.removeSuffix(".tmp") !in ids) it.delete() }
@@ -124,6 +129,7 @@ class Downloads(private val context: Context) {
     fun addAll(title: String, ids: List<String>): String {
         val t = context.app.library.state.byId[title] ?: return "This title is no longer on the server."
         val files = (try { context.app.library.detail(title)?.files } catch (e: IOException) { null }) ?: return "The media server did not answer."
+        if (t.host.startsWith("@") && Servers.find(t.host.substring(1))?.save == false) return "This server does not allow downloads."
         val want = files.filter { it.id in ids && find(it.id).let { d -> d == null || (d.state == "done" && !there(d)) } }
         if (want.isEmpty()) return "Already in Downloads"
         val need = want.sumOf { it.size } + synchronized(this) { all.filter { it.state == "queued" || it.state == "running" }.sumOf { maxOf(0, it.size - it.got) } }
@@ -133,7 +139,7 @@ class Downloads(private val context: Context) {
             find(f.id)?.let { delete(it.id) }
             val where = try { places.create(f.id, f.name) } catch (e: Exception) { if (n == 0) return "The download folder cannot be used. Choose another one in Settings."; break }
             val name = if (t.show || t.n > 1) Parse.full(f.group, f.label) else if (t.year > 0) t.year.toString() else ""
-            synchronized(this) { all.add(Download(f.id, title, t.title, name, "http://${t.host}${f.href}", where, f.size, "queued").also { it.part = if (t.show) f.group.ifEmpty { "Episodes" } else "" }) }; n++
+            synchronized(this) { all.add(Download(f.id, title, t.title, name, Servers.keep(t.host, f.href), where, f.size, "queued").also { it.part = if (t.show) f.group.ifEmpty { "Episodes" } else "" }) }; n++
         }
         save(); start(); return "+$n"
     }
@@ -229,12 +235,12 @@ class DownloadService : Service() {
     private fun fetch(d: Download) {
         val list = app.downloads; val places = list.places; val note = list.note(d)
         if (d.size <= 0) {   // the list did not know the size: ask
-            val c = Net.open(d.url, 20000); try { c.requestMethod = "HEAD"; if (c.responseCode != 200 || c.contentLengthLong <= 0) throw IOException("answer ${c.responseCode}"); d.size = c.contentLengthLong } finally { c.disconnect() }
+            val c = Net.open(Servers.resolve(d.url), 20000); try { c.requestMethod = "HEAD"; if (c.responseCode != 200 || c.contentLengthLong <= 0) throw IOException("answer ${c.responseCode}"); d.size = c.contentLengthLong } finally { c.disconnect() }
         }
         var real = places.length(d.file)
         if (real < 0 && d.file.startsWith("content:")) throw Full("The download folder cannot be reached. Cancel it and choose another place in Settings.")
         if (real < 0) { real = 0; note.delete() }
-        val parts = Parts(d.url, d.size, note); val n = app.settings.int("connections").let { if (it == 0) 8 else it }.let { if (places.manyAtOnce(d.file)) it else 1 }
+        val parts = Parts(Servers.resolve(d.url), d.size, note); val n = app.settings.int("connections").let { if (it == 0) 8 else it }.let { if (places.manyAtOnce(d.file)) it else 1 }
         parts.open(if (note.exists()) 0 else real, n, real); d.got = parts.got
         if (!parts.finished) {
             val free = places.freeAt(d.file).let { if (it < 0) Long.MAX_VALUE else it }

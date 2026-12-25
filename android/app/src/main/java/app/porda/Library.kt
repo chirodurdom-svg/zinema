@@ -112,7 +112,7 @@ object Json {
     fun <T> arr(l: Iterable<T>, f: (StringBuilder, T) -> Unit): Raw { val b = StringBuilder("["); var first = true; for (x in l) { if (!first) b.append(','); first = false; f(b, x) }; return Raw(b.append(']')) }
 }
 
-class Library(private val dir: File, private val servers: List<Server> = SERVERS, private val name: String = "", private val snapshot: () -> List<Pair<String, () -> InputStream>> = { emptyList() }) {
+class Library(private val dir: File, private val servers: List<Server> = SERVERS, private val name: String = "", private val snapshot: () -> List<Pair<String, () -> InputStream>> = { emptyList() }, private val emby: Emby? = null) {
     companion object {
         val SERVERS = listOf(Server("172.16.50.7", "/DHAKA-FLIX-7/"), Server("172.16.50.10", "/DHAKA-FLIX-10/"), Server("172.16.50.12", "/DHAKA-FLIX-12/"), Server("172.16.50.14", "/DHAKA-FLIX-14/"))
         private const val DAY = 86_400_000L
@@ -148,6 +148,8 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     val shown: State get() {
         val s = state; val o = only ?: return s
         view?.let { if (it.first === s && it.second == o) return it.third }
+        // Other servers have sections of their own: there a child sees the animation in all of them.
+        if (emby != null) { known(s); val b = Genres.bit(16); return State(s.shelves.mapValues { (_, x) -> Shelf(x.id, x.cat, x.host, x.root, x.scan, x.print, x.full, if (x.cat.group == "Animation") x.titles else x.titles.filter { it.genre > 0 && it.genre and b != 0 }) }).also { view = Triple(s, o, it) } }
         return State(s.shelves.filterValues { it.cat.key in o }).also { view = Triple(s, o, it) }
     }
 
@@ -236,6 +238,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
         val before = version; val problems = java.util.Collections.synchronizedList(ArrayList<String>())
         try {
             dir.mkdirs()
+            if (emby != null) { try { sections(emby, all) } catch (e: Throwable) { problems.add(e.message ?: "$e") }; if (problems.isEmpty()) lastSync = System.currentTimeMillis(); return version != before }
             val pool = Executors.newFixedThreadPool(servers.size)
             for (s in servers) pool.execute {
                 try {
@@ -251,6 +254,17 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
             if (problems.isEmpty()) lastSync = System.currentTimeMillis()
         } finally { error = problems.firstOrNull() ?: ""; syncing = false }
         return version != before
+    }
+
+    /** The same for an Emby server: it says itself what it has. */
+    private fun sections(e: Emby, all: Boolean) {
+        val l = e.sections(); val now = System.currentTimeMillis()
+        for ((id, cat) in l) {
+            val print = e.print(id); val old = state.shelves[cat.key]; if (old != null && !all && old.print == print && old.cat.label == cat.label && now - old.full < DAY) continue
+            val found = e.titles(id, cat); genres?.learn(found); store(cat.key, cat, found.firstOrNull()?.first?.host ?: "@", "", id, print, found.map { it.first }, old, now)
+        }
+        val keys = l.map { it.second.key }.toSet(); val gone = state.shelves.values.filter { it.id !in keys }
+        if (gone.isNotEmpty()) synchronized(this) { put(state.shelves.filterKeys { it in keys }); gone.forEach { File(dir, it.id + ".tsv").delete() } }
     }
 
     private fun category(host: String, root: String, all: Boolean) {
@@ -274,6 +288,9 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
         val files = Net.tree(host, scan)
         val titles = Parse.build(cat, host, root, files)
         if (titles.isEmpty()) { if (old == null || old.titles.isEmpty()) return; throw java.io.IOException("empty list, kept the old one") }
+        store(id, cat, host, root, scan, print, titles, old, now)
+    }
+    private fun store(id: String, cat: Category, host: String, root: String, scan: String, print: String, titles: List<Title>, old: Shelf?, now: Long) {
         if (old != null && now - old.full < 3 * DAY) {
             // Appeared since the last look: it counts as uploaded now, whatever date the file carries.
             val was = HashMap<String, Title>(old.titles.size * 2); old.titles.forEach { was[it.id] = it }
@@ -288,6 +305,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
     fun detail(id: String, fresh: Long = 10 * 60_000L): Title? {
         val t = state.byId[id] ?: return null
         details[id]?.let { if (System.currentTimeMillis() - it.first < fresh) return it.second }
+        if (emby != null) { val l = emby.files(t); if (l.isEmpty()) throw java.io.IOException("This title is no longer on the server."); return Title(t.id, t.cat, t.host, t.title, t.year, t.end, t.rank, t.show, t.sub, t.res, t.cam, t.audio, t.added, t.poster, l.size, l.map { it.group }.distinct().size, t.dir).also { it.files = l; if (details.size > 60) details.clear(); details[id] = Pair(System.currentTimeMillis(), it) } }
         val s = state.shelves.values.first { it.cat.key == t.cat }
         val files = if (t.dir.endsWith("/")) Net.tree(t.host, t.dir, 1) else listOf(Remote(t.dir, t.added, 1_000_000_000L))
         val full = Parse.build(s.cat, t.host, s.root, files, true).firstOrNull { it.id == id } ?: throw java.io.IOException("This title is no longer on the server.")
@@ -326,8 +344,11 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
         return l.sortedByDescending { it.first }.map { it.second }
     }
 
+    /** The name of the server these films come from. */
+    var serverName = ""
+    var howMany: () -> Int = { 1 }
     fun status(): String { val s = shown; val b = StringBuilder()
-        Json.obj(b, "name", name, "version", version, "titles", s.titles.size, "syncing", syncing, "lastSync", lastSync, "fresh", fresh, "error", error,
+        Json.obj(b, "name", name, "server", serverName, "servers", howMany(), "version", version, "titles", s.titles.size, "syncing", syncing, "lastSync", lastSync, "fresh", fresh, "error", error,
             "cats", Json.arr(s.cats) { x, c -> Json.obj(x, "key", c.key, "label", c.label, "group", c.group, "count", s.byCat[c.key]!!.size) }); return b.toString() }
 
     fun played() { homeCache = null; seen = null }
@@ -340,7 +361,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
             Row("recent", "Recently uploaded", "/recent", unique(s.titles.filter { it.cat != "tutorial" }.left().sortedByDescending { it.added }, 30)))
         for (c in s.cats) { val l = s.byCat[c.key]!!.left(); if (l.isEmpty()) continue; rows.add(Row(c.key, c.label, "/c/${c.key}", unique(if (c.key == "imdb") l.sortedBy { it.rank } else l.sortedByDescending { it.added }, 24))) }
         val b = StringBuilder()
-        Json.obj(b, "hero", Json.arr(unique(trend.filter { !it.cam }, 6, 2)) { x, i -> card(x, i, s, "seasons", if (i.show) i.seasons else 0) },
+        Json.obj(b, "hero", Json.arr(unique(trend.filter { !it.cam }, 6, 2).let { h -> if (h.size >= 6) h else unique(h + s.titles.filter { it.poster.isNotEmpty() && !it.cam && it.cat != "tutorial" }.left().sortedByDescending { it.added }, 6) }) { x, i -> card(x, i, s, "seasons", if (i.show) i.seasons else 0) },
             "rows", Json.arr(rows) { x, r -> Json.obj(x, "key", r.key, "title", r.title, "more", r.more, "items", cards(r.l, s)) })
         return b.toString().also { if (v == version && o == only) homeCache = Pair(System.currentTimeMillis(), it) }
     }
@@ -445,7 +466,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
         for (f in d.files) { if (groups.isEmpty() || groups.last().first != f.group) groups.add(Pair(f.group, ArrayList())); groups.last().second.add(f) }
         val like = unique(s.byCat[i.cat]!!.filter { it.id != id && it.sub == i.sub && it.poster.isNotEmpty() }.sortedWith(compareBy<Title> { abs(it.year - i.year) }.thenByDescending { it.added }), 18)
         val b = StringBuilder()
-        card(b, i, s, "sub", i.sub, "best", best(d), "groups", Json.arr(groups) { x, g -> Json.obj(x, "name", g.first, "files", Json.arr(g.second) { y, f ->
+        card(b, i, s, "noload", (i.host.startsWith("@") && Servers.find(i.host.substring(1))?.save == false).takeIf { it }, "sub", i.sub, "best", best(d), "groups", Json.arr(groups) { x, g -> Json.obj(x, "name", g.first, "files", Json.arr(g.second) { y, f ->
             Json.obj(y, "id", f.id, "label", f.label, "name", f.name, "ep", f.ep, "res", if (f.res > 0) f.res else i.res, "size", f.size, "ext", f.name.substringAfterLast('.').lowercase()) }) },
             "also", cards(if (s.twins[i.twin]!! > 1) s.titles.filter { it.twin == i.twin && it.id != id } else emptyList(), s), "like", cards(like, s))
         return b.toString()

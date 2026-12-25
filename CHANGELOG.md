@@ -1,5 +1,25 @@
 # Changes
 
+## 2.6
+**Other servers**
+- Zinema can now read Emby servers too, next to DhakaFlix: films, seasons, posters, stories, subtitles and downloads, where the server allows them. Jellyfin is built alike and should work, but has not been tried yet.
+- Settings, App, Films come from: choose a server, or add one with its address. Zinema checks it first and says how many titles it found.
+- Servers that do not answer on your Wi-Fi are grey. Zinema remembers your choice, and only asks when that server is out of reach and another one answers.
+
+**Windows app**
+- The top has only the search. The sections are in a glass bar at the bottom, with Watchlist at its end.
+
+**Windows app and website**
+- Clear glass everywhere: labels, buttons, boxes, lists and menus bend what lies behind them.
+- Move along the time bar of the player to see a small picture of that place.
+- Take hold of any row of cards with the mouse and pull it sideways. It glides on when you let go.
+
+**Player**
+- Clean voice has an on/off switch.
+
+**Downloads**
+- Safer: if the list of downloads is ever damaged, the files on the phone are kept.
+
 ## 2.5
 **Zinema for Windows.** The same app for a PC with Windows 10 or 11: glass look, profiles, downloads that can be paused, and updates by itself.
 
