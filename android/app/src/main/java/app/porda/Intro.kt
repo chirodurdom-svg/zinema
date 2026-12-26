@@ -25,6 +25,8 @@ class Intro(context: Context, private val ground: Int, private val tuneOn: Boole
     /** The first page is still being made. */
     @Volatile var waiting = true
     private var tune: MediaPlayer? = null
+    /** Called when the fading begins: what lies behind has to be drawn from here on. */
+    var reveal: (() -> Unit)? = null
     private companion object { const val LENGTH = 3500f; const val LEAVE = 3150f; const val REST = "inema" }
     /** One step for each picture on the screen. After a hiccup it goes on where it was instead of jumping. */
     private val step = object : Choreographer.FrameCallback {
@@ -32,6 +34,7 @@ class Intro(context: Context, private val ground: Int, private val tuneOn: Boole
             if (over) return
             if (before != 0L) ms += min((now - before) / 1_000_000f, 34f); before = now
             if (waiting && ms > LEAVE && android.os.SystemClock.uptimeMillis() - born < 7000) ms = LEAVE   // holds the name until the page behind it is ready
+            if (ms >= LEAVE) { reveal?.invoke(); reveal = null }
             if (ms >= LENGTH) leave() else { invalidate(); Choreographer.getInstance().postFrameCallback(this) }
         }
     }

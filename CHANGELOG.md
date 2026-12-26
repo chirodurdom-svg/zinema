@@ -1,5 +1,22 @@
 # Changes
 
+## 2.7.2
+**Smoother**
+- Clean voice comes on, goes off and changes strength while the film goes on. It is now only in the player's menu, and off unless you turn it on.
+- When the film has to be fetched again, its last picture stays up: no black screen and no jump in size.
+- The opening, the drop in the bottom bar and the player run more smoothly.
+
+**Glass**
+- Auto picks clear, blur or none to suit the device. With glass off, nothing is blurred or shining anywhere.
+- The app for old devices has no glass effect at all.
+
+**Easier to read**
+- The word that appears when you change the screen size is larger, on a dark plate.
+- While you pull the time bar, the player shows the time you are at and how far you have moved.
+
+**Also**
+- Settings, App shows the version number apart from its name, and has a row that opens the latest release on GitHub.
+
 ## 2.7.1
 **The player on any screen**
 - The buttons stay on one line on phones of every size: the room is measured, and they are drawn a little smaller where it is tight.

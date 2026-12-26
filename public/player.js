@@ -66,7 +66,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   const $ = (s) => root.querySelector(s), v = $('video'), cap = $('.caption'), spin = $('.spin'), seekbar = $('.seek'), menu = $('.menu');
   let info, dur = 0, audio = 0, sub = '', cues = [], direct = false, force = false, job = 0, want = null, ctl = null, poll = 0, idle = 0, tries = 0, dead = false, blob = '', drag = null, saved = 0, locked = false, panel = '', shift = 0, sound = null, sleepAt = keep.sleepAt || 0, sleepEnd = !!keep.sleepEnd, own = null;
   // Up to 100% is the film as it is; what lies above, when Settings allows it, is made louder by the browser.
-  const TOP = on('boost') && !HLS ? 1.5 : 1; let vol = Math.min(TOP, Math.max(0, +(pref.get('volume') ?? 1) || 0)), gain = Math.max(0, vol - 1), louder = 0;
+  const TOP = on('boost') && !HLS ? 1.5 : 1; let vol = Math.min(TOP, Math.max(0, +(pref.get('volume') ?? 1) || 0)), gain = Math.max(0, vol - 1);
   for (const [k, a] of [['bmute', 'mute'], ['bskip', 'b10'], ['bskip', 'f10'], ['baudio', 'audio'], ['bsubs', 'subs'], ['bpip', 'pip'], ['bsleep', 'sleep'], ['blist', 'eps']]) if (native && !on(k)) { const b = $(`[data-a=${a}]`); if (b) b.hidden = true; }
   v.volume = Math.min(1, vol); v.muted = !!keep.muted; $('.vol').max = TOP; $('.vol').value = vol;
 
@@ -74,21 +74,29 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   const level = () => Math.min(100, Math.max(10, +set('voicelevel') || 60));
   const needSound = () => !HLS && (on('nightsound') || gain > 0);
   function mixer() {
-    if (!sound) { if (!needSound() || direct) return; const c = new (window.AudioContext || window.webkitAudioContext)(), src = c.createMediaElementSource(v), low = c.createBiquadFilter(), high = c.createBiquadFilter(), mid = c.createBiquadFilter(), press = c.createDynamicsCompressor(), out = c.createGain(); low.type = 'lowshelf'; low.frequency.value = 220; high.type = 'highshelf'; high.frequency.value = 6500; mid.type = 'peaking'; mid.frequency.value = 1800; mid.Q.value = 0.6; [src, low, high, mid, press, out, c.destination].reduce((a, b) => (a.connect(b), b)); sound = { c, low, high, mid, press, out }; }
+    if (!sound) { if (!needSound()) return; const c = new (window.AudioContext || window.webkitAudioContext)(), src = c.createMediaElementSource(v), low = c.createBiquadFilter(), high = c.createBiquadFilter(), mid = c.createBiquadFilter(), press = c.createDynamicsCompressor(), out = c.createGain(); low.type = 'lowshelf'; low.frequency.value = 220; high.type = 'highshelf'; high.frequency.value = 6500; mid.type = 'peaking'; mid.frequency.value = 1800; mid.Q.value = 0.6; [src, low, high, mid, press, out, c.destination].reduce((a, b) => (a.connect(b), b)); sound = { c, low, high, mid, press, out }; }
     const k = on('nightsound') ? level() / 60 : 0, s = sound, to = (p, v) => p.setTargetAtTime(v, s.c.currentTime, 0.04); s.c.resume?.(); to(s.low.gain, -11 * k); to(s.high.gain, -6 * k); to(s.mid.gain, 6 * k); to(s.press.threshold, k ? -12 - 18 * k : 0); to(s.press.ratio, 1 + 5 * k); to(s.press.knee, k ? 8 : 0); to(s.out.gain, (1 + 0.5 * k) * (1 + gain));
   }
   const pos = () => (want ?? v.currentTime);
   const ahead = (t) => { for (let i = 0; i < v.buffered.length; i++) if (v.buffered.start(i) - 0.3 <= t && v.buffered.end(i) > t) return v.buffered.end(i); return -1; };
-  function fail(msg) { if (dead) return; spin.hidden = true; $('.perr')?.remove(); root.insertAdjacentHTML('beforeend', `<div class="perr"><h2>This video would not play</h2><p>${esc(msg)}</p><div class="go"><button class="btn" data-a="retry">Try again</button><button class="btn" data-a="close">Go back</button></div></div>`); wake(); }
+  function fail(msg) { if (dead) return; spin.hidden = true; $('.still')?.remove(); $('.perr')?.remove(); root.insertAdjacentHTML('beforeend', `<div class="perr"><h2>This video would not play</h2><p>${esc(msg)}</p><div class="go"><button class="btn" data-a="retry">Try again</button><button class="btn" data-a="close">Go back</button></div></div>`); wake(); }
 
+  /** While the film is fetched again (another sound, a jump further on) its last picture stays up, instead of black and a change of size. */
+  function hold() {
+    if ($('.still') || !v.videoWidth || v.readyState < 2) return;
+    try { const c = document.createElement('canvas'), k = Math.min(1, 1280 / v.videoWidth); c.className = 'still'; c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k); c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); c.style.objectFit = v.style.objectFit || 'contain'; v.after(c); } catch {}
+  }
+  const unhold = () => { if (want == null) $('.still')?.remove(); };
   async function load(t) {
+    hold();
     const me = ++job; ctl?.abort(); ctl = new AbortController(); clearTimeout(poll); spin.hidden = false; $('.perr')?.remove();
     t = Math.max(0, dur ? Math.min(t, dur - 2) : t); want = t;
     const inner = sub.startsWith('e') ? +sub.slice(1) : -1;
     if (inner >= 0) cues = [];
     const playing = () => v.play().catch((e) => { if (e.name === 'NotAllowedError' && !dead) { $('.tapplay').hidden = false; spin.hidden = true; } });
-    if (info.direct && audio === 0 && inner < 0 && !force && !needSound() && !sound) {
-      direct = true; v.src = info.direct;
+    if (info.direct && audio === 0 && inner < 0 && !force && !(HLS && on('nightsound'))) {
+      // Through our own server: only then may the browser work on the sound, so Clean voice comes and goes while the film runs.
+      direct = true; v.src = /^https?:/.test(info.direct) && !HLS ? '/via/' + file.id : info.direct; mixer();
       v.onloadedmetadata = () => { if (me !== job) return; dur = v.duration || dur; v.currentTime = t; want = null; playing(); };
       return;
     }
@@ -208,7 +216,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   }
   function setVolume(x) {
     vol = Math.round(Math.max(0, Math.min(TOP, x)) * 100) / 100; if (vol) v.muted = keep.muted = false; v.volume = Math.min(1, vol); pref.set('volume', vol); $('.vol').value = vol; paintVolume();
-    const g = Math.max(0, vol - 1); if (g !== gain) { gain = g; if (!info) return; if (direct && needSound()) { clearTimeout(louder); louder = setTimeout(() => { if (direct && needSound()) start_(pos()); }, 400); } else mixer(); }
+    const g = Math.max(0, vol - 1); if (g !== gain) { gain = g; if (info) mixer(); }
   }
   const paintVolume = () => { $('[data-a=mute]').innerHTML = icon(v.muted || !vol ? 'mute' : 'vol'); };
   function volume(step) { setVolume(vol + step); showVolume(); }
@@ -260,7 +268,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   look(); if (keep.rate) v.playbackRate = v.defaultPlaybackRate = keep.rate; v.style.objectFit = keep.fit || 'contain';
 
   v.ontimeupdate = () => { paint(); if (Date.now() - saved > 8000) report(); };
-  v.onprogress = paint; v.onwaiting = () => { spin.hidden = false; }; v.onplaying = v.oncanplay = () => { if (want == null) spin.hidden = true; if (!v.paused) $('.tapplay').hidden = true; };
+  v.onprogress = paint; v.onwaiting = () => { spin.hidden = false; }; v.onseeked = () => unhold(); v.onplaying = v.oncanplay = () => { unhold(); if (want == null) spin.hidden = true; if (!v.paused) $('.tapplay').hidden = true; };
   const pop = (b) => { b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit'); };
   v.onplay = v.onpause = () => { const b = $('.ctl [data-a=play]'), shape = icon(v.paused ? 'play' : 'pause'); if (b.dataset.shape !== shape) { b.innerHTML = shape; if (b.dataset.shape) pop(b); b.dataset.shape = shape; } if (v.paused) report(); if (!root.classList.contains('idle')) wake(); };
   paintVolume();
@@ -287,7 +295,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     if (b?.dataset.zz) { const z = b.dataset.zz; keep.sleepEnd = sleepEnd = z === 'end'; keep.sleepAt = sleepAt = +z ? Date.now() + z * 6e4 : 0; note(sleepEnd ? 'Stops at the end' : sleepAt ? `Stops in ${z} minutes` : 'Sleep timer off'); return drawMenu(); }
     if (b?.dataset.vs) return voice(level() + +b.dataset.vs);
     if (b?.dataset.st) return rate(v.playbackRate + +b.dataset.st);
-    if (b?.dataset.cv) { native?.set('nightsound', on('nightsound') ? '0' : '1'); if (HLS) start_(pos()); else if (direct && needSound()) start_(pos()); else mixer(); return drawMenu(); }
+    if (b?.dataset.cv) { native?.set('nightsound', on('nightsound') ? '0' : '1'); if (HLS) start_(pos()); else mixer(); return drawMenu(); }
     if (b && 'su' in b.dataset) { native?.track(item.id, 's', b.dataset.su); pref.set('sub', b.dataset.su ? (info.subs[+b.dataset.su.slice(1)]?.lang || 'eng') : ''); setSub(b.dataset.su); return drawMenu(); }
     if (b?.dataset.sz) { native?.set('subsize', b.dataset.sz); look(); return drawMenu(); }
     if (b?.dataset.sh) { shift = Math.round((shift + +b.dataset.sh) * 10) / 10; paint(); return drawMenu(); }
@@ -295,6 +303,9 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     if (e.target === v || e.target.classList.contains('ui')) { if (Date.now() - finger < 900) return tap(e); if (!menu.hidden) menu.hidden = true; else toggle(); }
   };
   root.ondblclick = (e) => { if (Date.now() - finger > 900 && !locked && (e.target === v || e.target.classList.contains('ui'))) full(); };
+  // While the bar is being pulled: where the finger is, and how far from where it started.
+  let grabbed = 0;
+  const scrub = (t) => { note(`${clock(t)}   ${t < grabbed ? '−' : '+'}${clock(Math.abs(t - grabbed))}`); clearTimeout(levelOff); };
   const at = (e) => { const r = seekbar.getBoundingClientRect(); return Math.max(0, Math.min(1, turned ? (e.clientY - r.top) / r.height : (e.clientX - r.left) / r.width)) * dur; };
   // A small picture of the place under the pointer. One is made at a time; the newest place comes next.
   const shots = new Map(); let wantShot = -1, making = false, over = false; const peek = $('.peek');
@@ -302,9 +313,9 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   async function make() { if (making || wantShot < 0) return; const k = wantShot; wantShot = -1; if (shots.has(k)) return showShot(k); making = true; try { const r = await fetch(`/peek/${file.id}?t=${k}`); if (r.ok && !dead) { shots.set(k, URL.createObjectURL(await r.blob())); if (wantShot < 0) showShot(k); } } catch {} making = false; if (wantShot >= 0 && !dead) make(); }
   const look2 = (e, t) => { if (!dur || (native && !on('preview'))) return; over = true; const w = 208, r = seekbar.getBoundingClientRect(), x = Math.max(w / 2 - 6, Math.min(r.width - w / 2 + 6, (t / dur) * r.width)); peek.style.left = x + 'px'; const step = dur > 3600 ? 20 : dur > 900 ? 10 : 5; wantShot = Math.min(Math.floor(dur) - 1, Math.round(t / step) * step); if (shots.has(wantShot)) { showShot(wantShot); wantShot = -1; } else make(); };
   seekbar.onpointerleave = () => { if (drag == null) { over = false; wantShot = -1; peek.hidden = true; } };
-  seekbar.onpointermove = (e) => { const o = $('output'), t = at(e); look2(e, t); o.textContent = clock(t); o.style.left = (dur ? (t / dur) * 100 : 0) + '%'; if (drag != null) { drag = t; paint(); } };
-  seekbar.onpointerdown = (e) => { seekbar.setPointerCapture(e.pointerId); drag = at(e); paint(); };
-  seekbar.onpointerup = () => { over = false; peek.hidden = true; if (drag != null) { const t = drag; drag = null; seek(t); } };
+  seekbar.onpointermove = (e) => { const o = $('output'), t = at(e); look2(e, t); o.textContent = clock(t); o.style.left = (dur ? (t / dur) * 100 : 0) + '%'; if (drag != null) { drag = t; scrub(t); paint(); } };
+  seekbar.onpointerdown = (e) => { seekbar.setPointerCapture(e.pointerId); grabbed = pos(); drag = at(e); scrub(drag); paint(); };
+  seekbar.onpointerup = () => { over = false; peek.hidden = true; if (drag != null) { const t = drag; drag = null; seek(t); levelOff = setTimeout(() => { $('.level').hidden = true; }, 700); } };
   const keys = (e) => {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.type === 'range') return;
     if (locked) { if (!e.target.closest?.('.unlock')) e.preventDefault(); return wake(); }
@@ -337,6 +348,6 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     v.addEventListener('playing', () => { if (dead || keep.tipped || locked) return; keep.tipped = true; tip.hidden = false; tipOff = setTimeout(() => { tip.hidden = true; }, 4500); });
     tip.onclick = (e) => e.stopPropagation(); $('.tip input').onchange = (e) => { native.set('smart', e.target.checked ? '1' : '0'); $('.tip .sw').classList.toggle('yes', e.target.checked); clearTimeout(tipOff); tipOff = setTimeout(() => { tip.hidden = true; }, 1600); };
   }
-  return () => { watch?.disconnect(); sideways.removeEventListener?.('change', upright); report(); dead = true; job++; ctl?.abort(); clearInterval(tick); clearInterval(guard); clearInterval(smart); clearTimeout(tipOff); clearTimeout(poll); clearTimeout(idle); clearTimeout(hop); clearTimeout(levelOff); clearTimeout(barOff); clearTimeout(louder); for (const u of shots.values()) URL.revokeObjectURL(u); root.onwheel = null; menu.oninput = null; sound?.c.close().catch(() => {}); document.removeEventListener('keydown', keys); v.onerror = v.onplay = v.onpause = v.onended = v.ontimeupdate = v.onloadedmetadata = null; v.removeAttribute('src'); v.load(); if (!sound && !matchMedia('(hover:hover)').matches) box = v; URL.revokeObjectURL(blob); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('watching'); };
+  return () => { watch?.disconnect(); sideways.removeEventListener?.('change', upright); report(); dead = true; job++; ctl?.abort(); clearInterval(tick); clearInterval(guard); clearInterval(smart); clearTimeout(tipOff); clearTimeout(poll); clearTimeout(idle); clearTimeout(hop); clearTimeout(levelOff); clearTimeout(barOff); for (const u of shots.values()) URL.revokeObjectURL(u); root.onwheel = null; menu.oninput = null; sound?.c.close().catch(() => {}); document.removeEventListener('keydown', keys); v.onerror = v.onplay = v.onpause = v.onended = v.ontimeupdate = v.onloadedmetadata = null; v.removeAttribute('src'); v.load(); if (!sound && !matchMedia('(hover:hover)').matches) box = v; URL.revokeObjectURL(blob); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('watching'); };
 }
 export { esc, get, clock };

@@ -61,7 +61,9 @@ class MainActivity : Activity() {
         app.refresh()
         app.updates.found = { runOnUiThread { web?.postDelayed({ web?.evaluateJavascript("dispatchEvent(new Event('updateready'))", null) }, 4000) } }; app.updates.auto()
         if (saved == null && intent?.getStringExtra("page") == null && (Build.VERSION.SDK_INT < 26 || android.animation.ValueAnimator.areAnimatorsEnabled()))
-            intro = Intro(this, ground(), app.settings.on("introsound")) { intro?.let { frame.removeView(it) }; intro = null; web?.requestFocus(); app.health.mark("intro done") }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+            intro = Intro(this, ground(), app.settings.on("introsound")) { intro?.let { frame.removeView(it) }; intro = null; web?.visibility = View.VISIBLE; web?.requestFocus(); app.health.mark("intro done") }.also { frame.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        // The page is made behind the opening but not drawn there, so that drawing it cannot make the opening stutter.
+        intro?.let { web?.visibility = View.INVISIBLE; it.reveal = { web?.visibility = View.VISIBLE } }
     }
 
     /** Before anything that could break again is started: what went wrong last time, ready to send. */
@@ -106,7 +108,12 @@ class MainActivity : Activity() {
     }
 
     private inner class Pages : WebViewClient() {
-        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest) = !r.url.toString().startsWith(HOME)
+        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
+            val to = r.url.toString(); if (to.startsWith(HOME)) return false
+            // Only the app's own download page leaves the app, for the phone's browser.
+            if (to.startsWith("https://github.com/" + getString(R.string.repo) + "/releases")) try { startActivity(Intent(Intent.ACTION_VIEW, r.url)) } catch (e: Exception) { toast("This device has no browser") }
+            return true
+        }
         override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? {
             if (!r.url.toString().startsWith(HOME)) return WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
             return answer(r.url)
@@ -221,7 +228,7 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
-            return app.settings.json().put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("tmdbready", getString(R.string.tmdb).isNotEmpty()).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
+            return app.settings.json().put("old", app.old).put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("tmdbready", getString(R.string.tmdb).isNotEmpty()).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
         @JavascriptInterface fun crop(x: Double, y: Double, part: Double) { kotlin.concurrent.thread { try { cut(x, y, part) } catch (e: Throwable) { }; runOnUiThread { tell() } } }
         @JavascriptInterface fun update(): String = app.updates.json()

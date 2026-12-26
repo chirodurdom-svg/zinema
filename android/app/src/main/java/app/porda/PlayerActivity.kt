@@ -144,6 +144,7 @@ class PlayerActivity : Activity() {
     private lateinit var nextButton: ImageButton
     private lateinit var prevButton: ImageButton
     private lateinit var spinner: ProgressBar
+    private lateinit var still: android.widget.ImageView
     private lateinit var hint: TextView
     private lateinit var unlock: TextView
     private lateinit var menu: LinearLayout
@@ -243,7 +244,29 @@ class PlayerActivity : Activity() {
     private val clearTip = Runnable { tip?.let { root.removeView(it) }; tip = null }
 
     /** The same video from the same second, after a choice the engine only takes at the start. */
-    private fun reload() { val w = wantPlay; save(); begin(time); wantPlay = w }
+    private fun reload() { val w = wantPlay; val from = time; val me = player; save(); freeze { if (alive && player === me) { begin(from); wantPlay = w } } }
+    /** A copy of what the video surface shows lies over it while the engine starts again: no black, and no jump in size. */
+    private fun freeze(then: () -> Unit) {
+        val s = surface(screen)
+        if (Build.VERSION.SDK_INT < 24 || behind || still.visibility == View.VISIBLE || s == null || s.width <= 0 || s.height <= 0 || !s.holder.surface.isValid) return then()
+        try {
+            val b = android.graphics.Bitmap.createBitmap(s.width, s.height, android.graphics.Bitmap.Config.ARGB_8888)
+            android.view.PixelCopy.request(s, b, { r ->
+                if (r == android.view.PixelCopy.SUCCESS && alive) {
+                    val a = IntArray(2); val o = IntArray(2); s.getLocationInWindow(a); root.getLocationInWindow(o)
+                    still.setImageBitmap(b); still.layoutParams = FrameLayout.LayoutParams(s.width, s.height).apply { leftMargin = a[0] - o[0]; topMargin = a[1] - o[1] }; still.visibility = View.VISIBLE
+                    main.removeCallbacks(thaw); main.postDelayed(thaw, 8000)
+                }
+                then()
+            }, main)
+        } catch (e: Exception) { then() } catch (e: OutOfMemoryError) { then() }
+    }
+    private fun surface(v: View): android.view.SurfaceView? = v as? android.view.SurfaceView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { surface(g.getChildAt(it)) } }
+    private val thaw = Runnable { still.visibility = View.GONE; still.setImageDrawable(null) }
+    /** The ring only shows for a wait that can be felt. */
+    private var ringDue = false
+    private val showRing = Runnable { ringDue = false; spinner.visibility = View.VISIBLE }
+    private fun ring(on: Boolean) { if (!on) { ringDue = false; main.removeCallbacks(showRing); spinner.visibility = View.GONE } else if (spinner.visibility != View.VISIBLE && !ringDue) { ringDue = true; main.postDelayed(showRing, 350) } }
     private fun begin(from: Long) {
         val c = clips.getOrNull(at) ?: return
         smartSoon(25_000); app.downloads.opened(c.id); sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
@@ -253,14 +276,14 @@ class PlayerActivity : Activity() {
         listButton.visibility = if (clips.size > 1 && set.on("blist")) View.VISIBLE else View.GONE
         spinner.visibility = View.VISIBLE; trouble.visibility = View.GONE
         try {
-            val v = engine(this, options(set)); engineHold = hold(strength(set))
+            val v = engine(this, options(set)); engineHold = wantedHold()
             val p = MediaPlayer(v); player = p
             if (!behind) { p.attachViews(screen, null, true, false); p.videoScale = FITS[fit].first }
             p.setEventListener { e -> if (alive && player === p) event(p, e) }
             // A file in a folder of the user's own is only reachable through an open handle.
             val m = if (c.uri.scheme == "content") Media(v, contentResolver.openFileDescriptor(c.uri, "r")!!.also { fd = it }.fileDescriptor) else Media(v, c.uri)
             val chip = soft != c.id && app.store.track(c.title, "d") != "soft"; m.setHWDecoderEnabled(chip, false); if (behind) m.addOption(":no-video")
-            for (o in listOf(":network-caching=1000", ":file-caching=300", ":http-reconnect", ":no-sub-autodetect-file", ":no-mkv-preload-local-dir")) m.addOption(o)
+            for (o in listOf(":network-caching=700", ":file-caching=300", ":http-reconnect", ":no-sub-autodetect-file", ":no-mkv-preload-local-dir")) m.addOption(o)
             if (time > 5000) m.addOption(":start-time=" + (time / 1000))
             p.media = m; m.release()
             @Suppress("DEPRECATION") sound.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
@@ -272,9 +295,11 @@ class PlayerActivity : Activity() {
         wake()
     }
 
+    /** The part of Clean voice that holds loud moments back belongs to the engine: -1 is without it. */
+    private fun wantedHold() = if (set.on("nightsound")) hold(strength(set)) else -1
     /** Voices stay, music and explosions go down: loud moments are held back, and the range of speech is lifted above the rest. */
     private fun voices(p: MediaPlayer) {
-        if (!set.on("nightsound")) return
+        if (!set.on("nightsound")) { try { p.setEqualizer(null) } catch (x: Exception) { }; return }
         try {
             val e = MediaPlayer.Equalizer.create(); val level = strength(set); e.preAmp = 8f
             for (i in 0 until MediaPlayer.Equalizer.getBandCount()) e.setAmp(i, band(MediaPlayer.Equalizer.getBandFrequency(i), level))
@@ -308,17 +333,17 @@ class PlayerActivity : Activity() {
 
     private fun event(p: MediaPlayer, e: MediaPlayer.Event) {
         when (e.type) {
-            MediaPlayer.Event.Buffering -> spinner.visibility = if (e.buffering < 100f && wantPlay) View.VISIBLE else View.GONE
+            MediaPlayer.Event.Buffering -> if (e.buffering < 100f && wantPlay) ring(true) else ring(false)
             MediaPlayer.Event.Playing -> { showPlaying(); offerSmart(); if (!slaves) { slaves = true; clips.getOrNull(at)?.let { c -> c.subs.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) }; ownSub(c.id)?.let { f -> touchedSubs = true; p.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) } } }; soonTracks(); if (muted || boost > 0) loud(); voices(p); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
-            MediaPlayer.Event.Vout -> if (e.voutCount > 0 && !colours()) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400) }
+            MediaPlayer.Event.Vout -> if (e.voutCount > 0 && !colours()) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400); if (still.visibility == View.VISIBLE) { main.removeCallbacks(thaw); main.postDelayed(thaw, 700) } }
             MediaPlayer.Event.LengthChanged -> if (e.lengthChanged > 0) length = e.lengthChanged
             MediaPlayer.Event.TimeChanged -> {
                 val t = e.timeChanged
                 // Right after a seek the old position is still reported for a moment.
                 if (target >= 0) { val since = System.currentTimeMillis() - targetAt; if (since > 6000 || (since > 700 && abs(t - target) < 12_000)) target = -1 else return }
-                if (t > 0) { time = t; if (t > 3000) spinner.visibility = View.GONE }
+                if (t > 0) { time = t; if (t > 3000) ring(false) }
                 if (System.currentTimeMillis() - savedAt > 8000) { save(); if (savedAt != 0L) tries = 0 }
                 if (shown && !dragging) paint()
             }
@@ -339,7 +364,7 @@ class PlayerActivity : Activity() {
         val t = time; val me = player; spinner.visibility = View.VISIBLE
         main.postDelayed({ if (alive && player === me && clips.isNotEmpty()) begin(t) }, 700L * tries)
     }
-    private fun fail(message: String) { spinner.visibility = View.GONE; if (locked) lock(false); troubleText.text = message; trouble.visibility = View.VISIBLE; trouble.getChildAt(1).requestFocus() }
+    private fun fail(message: String) { ring(false); thaw.run(); if (locked) lock(false); troubleText.text = message; trouble.visibility = View.VISIBLE; trouble.getChildAt(1).requestFocus() }
 
     private fun seenToEnd() { val c = clips.getOrNull(at) ?: return; seenFile = c.id; app.downloads.watched(c.id) }
     /** Watched downloads go once the player has let go of them. */
@@ -368,7 +393,11 @@ class PlayerActivity : Activity() {
      *  @param quiet from a gesture: the film moves, the controls stay away unless they are there already */
     private fun seek(to: Long, quiet: Boolean = false, exact: Boolean = false) {
         val p = player ?: return; val t = max(0L, if (length > 0) min(to, length - 2000) else to)
-        target = t; targetAt = System.currentTimeMillis(); time = t; p.setTime(t, !exact); paint(); if (!quiet || shown) wake()
+        val far = abs(t - time) > 60_000
+        target = t; targetAt = System.currentTimeMillis(); time = t
+        // A long jump waits for the picture anyway: the moment to bring the engine up to date with Clean voice. Short skips never do.
+        if (far && engineHold != wantedHold()) { target = -1; reload() } else p.setTime(t, !exact)
+        paint(); if (!quiet || shown) wake()
     }
     private fun lock(on: Boolean) { locked = on; panel = ""; menuBox.visibility = View.GONE; if (on) hint("Controls locked"); wake() }
     private fun loud() { player?.volume = if (muted) 0 else 100 + boost }
@@ -424,7 +453,7 @@ class PlayerActivity : Activity() {
     private fun text(s: String, sp: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(this).apply { text = s; textSize = sp; setTextColor(color); if (bold) typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL) }
     private fun button(s: String, act: () -> Unit) = text(s, 16f, bold = true).apply { background = touch(); gravity = Gravity.CENTER; setPadding(dp(16), dp(12), dp(16), dp(12)); isFocusable = true; isClickable = true; setOnClickListener { act(); wake() } }
     /** Looks like glass: a light tint with a bright rim. Real blur is not possible over a film. */
-    private fun glass(color: Int = 0x33161B24, radius: Int = 26) = box(color, radius).apply { setStroke(max(1, dp(1)), 0x38FFFFFF) }
+    private fun glass(color: Int = 0x33161B24, radius: Int = 26) = if (app.old) box(androidx.core.graphics.ColorUtils.compositeColors(color, 0xFF1B2130.toInt()), radius) else box(color, radius).apply { setStroke(max(1, dp(1)), 0x38FFFFFF) }
     /** Buttons that belong together, in one pill. */
     private fun pill() = row().apply { background = glass(0x59161B24); setPadding(dp(4), 0, dp(4), 0) }
     private fun row() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -434,6 +463,7 @@ class PlayerActivity : Activity() {
     private fun build() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         screen = VLCVideoLayout(this); root.addView(screen, at(-1, -1, Gravity.CENTER))
+        still = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.FIT_XY; visibility = View.GONE; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }; root.addView(still, at(-1, -1, Gravity.TOP or Gravity.START))
         val catcher = View(this).apply { isFocusable = false }; root.addView(catcher, at(-1, -1, Gravity.CENTER))
 
         controls = FrameLayout(this).apply { background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xB8000000.toInt(), 0x30000000, 0xCC000000.toInt())) }
@@ -451,9 +481,9 @@ class PlayerActivity : Activity() {
         val line = row(); now = text("0:00", 13f); total = text("0:00", 13f, DIM)
         bar = SeekBar(this).apply { max = 1000; progressTintList = ColorStateList.valueOf(LINE); thumbTintList = ColorStateList.valueOf(LINE); progressBackgroundTintList = ColorStateList.valueOf(0x88FFFFFF.toInt()); contentDescription = "Position"; setPadding(dp(14), dp(10), dp(14), dp(10)); keyProgressIncrement = 5 }
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (!user || length <= 0) return; val t = length * v / 1000; if (dragging) { now.text = clock(t); peek(b, t); wake() } else seek(t) }
-            override fun onStartTrackingTouch(b: SeekBar) { dragging = true; wake() }
-            override fun onStopTrackingTouch(b: SeekBar) { dragging = false; picture.visibility = View.GONE; if (length > 0) seek(length * b.progress / 1000) }
+            override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (!user || length <= 0) return; val t = length * v / 1000; if (dragging) { now.text = clock(t); peek(b, t); scrub(t); wake() } else seek(t) }
+            override fun onStartTrackingTouch(b: SeekBar) { dragging = true; grabbed = time; wake() }
+            override fun onStopTrackingTouch(b: SeekBar) { dragging = false; picture.visibility = View.GONE; main.removeCallbacks(clearHint); main.postDelayed(clearHint, 700); if (length > 0) seek(length * b.progress / 1000) }
         })
         line.addView(now); line.addView(bar, LinearLayout.LayoutParams(0, -2, 1f)); line.addView(total); low.addView(line)
         // Along the bottom everything else: the film on the left, some seconds and the lock in the middle, the tools on the right.
@@ -478,7 +508,8 @@ class PlayerActivity : Activity() {
 
         picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = glass(PANEL, 12); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124 + lift) })
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(LINE); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
-        hint = text("", 17f, bold = true).apply { background = glass(0xCC161B24.toInt(), 24); setPadding(dp(18), dp(10), dp(18), dp(10)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(56) })
+        // Read over any picture: nearly black, a bright rim, and below the name so that the two never lie on each other.
+        hint = text("", 20f, bold = true).apply { background = box(0xF205070B.toInt(), 26).apply { setStroke(dp(1), 0x80FFFFFF.toInt()) }; setPadding(dp(22), dp(11), dp(22), dp(11)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(84) })
         levelBar = LevelBar(this).apply { visibility = View.GONE }; root.addView(levelBar, at(dp(54), dp(230), Gravity.END or Gravity.CENTER_VERTICAL).apply { rightMargin = dp(28) })
         unlock = button("Unlock") { lock(false) }.apply { background = glass(0xCC161B24.toInt(), 24); visibility = View.GONE; setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.lock, 0, 0, 0); compoundDrawablePadding = dp(10); compoundDrawableTintList = ColorStateList.valueOf(LINE) }
         root.addView(unlock, at(-2, -2, Gravity.BOTTOM or Gravity.START).apply { leftMargin = dp(20); bottomMargin = dp(16) })
@@ -551,11 +582,14 @@ class PlayerActivity : Activity() {
     private val doze = Runnable { sleepAt = 0; save(); wantPlay = false; if (behind) remote("stop") else { player?.let { if (it.isPlaying) it.pause() }; hint("Sleep timer: good night") } }
     private fun sleepIn(minutes: Int) { main.removeCallbacks(doze); sleepAtEnd = false; sleepAt = 0; if (minutes > 0) { sleepAt = System.currentTimeMillis() + minutes * 60_000L; main.postDelayed(doze, minutes * 60_000L) } }
 
-    private fun showPlaying() { val on = player?.isPlaying == true; playButton.setImageResource(if (on) R.drawable.pause else R.drawable.play); if (!on) spinner.visibility = View.GONE
+    private fun showPlaying() { val on = player?.isPlaying == true; playButton.setImageResource(if (on) R.drawable.pause else R.drawable.play); if (!on) ring(false)
         // The screen may go dark on its own once nothing is playing.
         if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     private fun paint() { val t = if (target >= 0) target else time; now.text = clock(t); total.text = if (set.on("timeleft")) "−" + clock(length - t) else clock(length); if (!dragging && length > 0) bar.progress = (t * 1000 / length).toInt() }
     private val clearHint = Runnable { hint.visibility = View.GONE }
+    private var grabbed = 0L
+    /** While the bar is being pulled: where the finger is, and how far that is from where it started. Stays as long as the finger does. */
+    private fun scrub(t: Long) { hint.text = "${clock(t)}   ${if (t < grabbed) "−" else "+"}${clock(abs(t - grabbed))}"; hint.visibility = View.VISIBLE; main.removeCallbacks(clearHint) }
     private fun hint(s: String) { hint.text = s; hint.visibility = View.VISIBLE; main.removeCallbacks(clearHint); main.postDelayed(clearHint, 900) }
     private val sleep = Runnable { if (dragging || panel.isNotEmpty() || (player?.isPlaying != true && !locked)) wakeLater() else hide() }
     private fun wakeLater() { main.removeCallbacks(sleep); main.postDelayed(sleep, 3500) }
@@ -599,12 +633,9 @@ class PlayerActivity : Activity() {
         val label = text("", 14f, DIM).apply { setPadding(dp(16), dp(2), dp(12), 0) }
         val slide = SeekBar(this).apply { max = 9; progressTintList = ColorStateList.valueOf(LINE); thumbTintList = ColorStateList.valueOf(Color.WHITE); progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF); setPadding(dp(16), dp(14), dp(16), dp(14)); keyProgressIncrement = 1 }
         fun name(l: Int) { label.text = "Strength: $l%"; slide.contentDescription = "Clean voice strength $l percent" }
-        // The firmer or gentler hold on loud moments needs a new start, which is a short pause: only when the finger is lifted.
-        val settle = Runnable { if (alive && set.on("nightsound") && hold(strength(set)) != engineHold) reload() }
         fun use(l: Int, move: Boolean = true) { val x = l.coerceIn(10, 100); set["voicelevel"] = x.toString(); name(x); if (move) slide.progress = x / 10 - 1; player?.let { voices(it) } }
-        fun later() { main.removeCallbacksAndMessages("voice"); main.postAtTime(settle, "voice", android.os.SystemClock.uptimeMillis() + 700) }
-        slide.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (user) { use((v + 1) * 10, false); if (!b.isPressed) later() } }; override fun onStartTrackingTouch(b: SeekBar) { main.removeCallbacksAndMessages("voice"); b.parent.requestDisallowInterceptTouchEvent(true) }; override fun onStopTrackingTouch(b: SeekBar) { later() } })
-        fun step(s: String, by: Int, d: String) = text(s, 22f, bold = true).apply { gravity = Gravity.CENTER; background = touch(); isClickable = true; isFocusable = true; contentDescription = d; setOnClickListener { use(strength(set) + by); later() } }
+        slide.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(b: SeekBar, v: Int, user: Boolean) { if (user) use((v + 1) * 10, false) }; override fun onStartTrackingTouch(b: SeekBar) { b.parent.requestDisallowInterceptTouchEvent(true) }; override fun onStopTrackingTouch(b: SeekBar) { } })
+        fun step(s: String, by: Int, d: String) = text(s, 22f, bold = true).apply { gravity = Gravity.CENTER; background = touch(); isClickable = true; isFocusable = true; contentDescription = d; setOnClickListener { use(strength(set) + by) } }
         menu.addView(label); menu.addView(row().apply { addView(step("−", -10, "Weaker"), LinearLayout.LayoutParams(dp(48), dp(48))); addView(slide, LinearLayout.LayoutParams(0, -2, 1f)); addView(step("+", 10, "Stronger"), LinearLayout.LayoutParams(dp(48), dp(48))) }, LinearLayout.LayoutParams(-1, -2))
         val l = strength(set); slide.progress = l / 10 - 1; name(l)
     }
@@ -654,7 +685,7 @@ class PlayerActivity : Activity() {
             }
             "more" -> {
                 head("Speed"); speedBar()
-                head("Sound"); toggleRow("Clean voice", set.on("nightsound")) { on -> set["nightsound"] = if (on) "1" else "0"; reload(); drawMenu() }; if (set.on("nightsound")) voiceBar()
+                head("Sound"); toggleRow("Clean voice", set.on("nightsound")) { on -> set["nightsound"] = if (on) "1" else "0"; player?.let { voices(it) }; drawMenu() }; if (set.on("nightsound")) voiceBar()
                 val t = clips.getOrNull(at)?.title; if (t != null && !behind) { val fixed = app.store.track(t, "d") == "soft"; head("Picture"); pick("Fix wrong colours", fixed) { app.store.track(t, "d", if (fixed) "" else "soft"); reload() } }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }

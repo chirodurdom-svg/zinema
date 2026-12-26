@@ -5,22 +5,18 @@ const calm = matchMedia('(prefers-reduced-motion:reduce)');
 /** The marker of the bottom bar is a drop of glass. It glides to the open section, can be pulled along with a finger, and bends the icons it passes. */
 export function drop(bar, open) {
   const g = document.createElement('i'); g.className = 'glob'; g.setAttribute('aria-hidden', 'true'); bar.append(g); bar.classList.add('hasglob');
-  let x = null, v = 0, to = 0, w = 0, frame = 0, held = false, pulled = false, from = 0, start = 0, last = 0, size = 1, block = false;
-  const tabs = () => [...bar.querySelectorAll('a:not([hidden])')], put = () => { const s = Math.min(0.22, Math.abs(v) / 90); g.style.transform = `translateX(${x}px) scale(${size * (1 + s)},${size * (1 - s * 0.45)})`; };
-  function step() {
-    const goal = held && pulled ? to : target(), want = held && pulled ? 1.2 : 1; v = (v + (goal - x) * 0.13) * 0.74; x += v; size += (want - size) * 0.2; put();
-    if (!held && Math.abs(v) < 0.05 && Math.abs(goal - x) < 0.3 && Math.abs(size - 1) < 0.004) { x = goal; v = 0; size = 1; put(); g.classList.remove('live'); frame = 0; return; }
-    frame = requestAnimationFrame(step);
-  }
-  const target = () => bar.querySelector('a.on')?.offsetLeft ?? x ?? 0, run = () => { if (!frame) { g.classList.add('live'); frame = requestAnimationFrame(step); } };
-  function move() { const on = bar.querySelector('a.on'); g.hidden = !on; if (!on) { x = null; return; } if (w !== on.offsetWidth) { w = on.offsetWidth; g.style.width = w + 'px'; } if (x === null || calm.matches) { x = on.offsetLeft; v = 0; put(); } else if (Math.abs(x - on.offsetLeft) > 0.5) run(); }
+  // The glide is a CSS transition: it runs beside the page's own work, so drawing the new section cannot make it stutter.
+  let x = null, w = 0, held = false, pulled = false, from = 0, start = 0, last = 0, block = false;
+  const tabs = () => [...bar.querySelectorAll('a:not([hidden])')], put = (at, how) => { x = at; g.style.transition = how; g.style.transform = `translateX(${x}px) scale(${held && pulled ? 1.14 : 1})`; };
+  const GLIDE = 'transform .36s cubic-bezier(.3,1.3,.5,1)', FOLLOW = 'transform .08s linear';
+  function move() { const on = bar.querySelector('a.on'); g.hidden = !on; if (!on) { x = null; return; } const fresh = x === null || calm.matches || w !== on.offsetWidth; if (w !== on.offsetWidth) { w = on.offsetWidth; g.style.width = w + 'px'; } put(on.offsetLeft, fresh ? 'none' : GLIDE); }
   const near = (px) => tabs().reduce((a, b) => (Math.abs(b.offsetLeft + b.offsetWidth / 2 - px) < Math.abs(a.offsetLeft + a.offsetWidth / 2 - px) ? b : a));
   bar.addEventListener('pointerdown', (e) => { if (e.button || g.hidden) return; held = true; pulled = false; start = e.clientX; from = x ?? 0; });
   bar.addEventListener('pointermove', (e) => {
-    if (!held) return; if (!pulled) { if (Math.abs(e.clientX - start) < 7) return; pulled = true; bar.setPointerCapture(e.pointerId); from = Math.abs(e.clientX - bar.getBoundingClientRect().left - x - w / 2) > w ? e.clientX - bar.getBoundingClientRect().left - w / 2 : x; start = e.clientX; }
-    const l = tabs(), max = l.at(-1).offsetLeft; to = Math.max(l[0].offsetLeft - 6, Math.min(max + 6, from + e.clientX - start)); const n = near(to + w / 2); if (n !== last) { last = n; l.forEach((a) => a.classList.toggle('on', a === n)); } run();
+    if (!held) return; if (!pulled) { if (Math.abs(e.clientX - start) < 7) return; pulled = true; g.classList.add('live'); bar.setPointerCapture(e.pointerId); from = Math.abs(e.clientX - bar.getBoundingClientRect().left - x - w / 2) > w ? e.clientX - bar.getBoundingClientRect().left - w / 2 : x; start = e.clientX; }
+    const l = tabs(), max = l.at(-1).offsetLeft; put(Math.max(l[0].offsetLeft - 6, Math.min(max + 6, from + e.clientX - start)), FOLLOW); const n = near(x + w / 2); if (n !== last) { last = n; l.forEach((a) => a.classList.toggle('on', a === n)); }
   });
-  const end = (e) => { if (!held) return; held = false; if (!pulled) return; block = true; setTimeout(() => { block = false; }, 60); run(); if (e.type === 'pointerup' && last) open(last); last = 0; };
+  const end = (e) => { if (!held) return; held = false; if (!pulled) return; pulled = false; g.classList.remove('live'); block = true; setTimeout(() => { block = false; }, 60); move(); if (e.type === 'pointerup' && last) open(last); last = 0; };
   bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end); bar.addEventListener('click', (e) => { if (block) { e.preventDefault(); e.stopPropagation(); } }, true);
   // Only the sections are watched: the drop changes its own class, and answering to that would never end.
   const eye = new MutationObserver(() => { if (!(held && pulled)) move(); }); for (const a of bar.querySelectorAll('a')) eye.observe(a, { attributes: true, attributeFilter: ['class', 'hidden'] }); addEventListener('resize', () => { x = null; w = 0; move(); }); move(); lens(g);

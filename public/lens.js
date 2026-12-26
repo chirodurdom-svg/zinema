@@ -43,7 +43,7 @@ export function everywhere(wide) {
   const near = new IntersectionObserver((l) => { for (const { target: e, isIntersecting: is } of l) { if (is) on(e); else e.classList.remove('pane'); } }, { rootMargin: '60px' });
   // Panes inside panes stay plain: the outer one bends the light already. What is on the screen gets its glass before it is first drawn.
   const scan = () => {
-    due = 0; const l = []; for (const e of document.querySelectorAll(all)) if (!seen.has(e)) { seen.add(e); if (!e.parentElement?.closest('.sheet>*,.menu,.ctl,#dock,#recent,.sets>div,.fin')) l.push([e, e.getBoundingClientRect()]); }
+    due = 0; const l = []; for (const e of document.querySelectorAll(all)) if (!seen.has(e)) { seen.add(e); if (!e.closest('#player') && !e.parentElement?.closest('.sheet>*,.menu,.ctl,#dock,#recent,.sets>div,.fin')) l.push([e, e.getBoundingClientRect()]); }
     for (const [e, r] of l) { if (r.width && r.bottom > -60 && r.top < innerHeight + 60) on(e); near.observe(e); }
   };
   new MutationObserver(() => { due ||= requestAnimationFrame(scan); }).observe(document.body, { childList: true, subtree: true }); scan();

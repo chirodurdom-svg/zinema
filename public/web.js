@@ -6,7 +6,7 @@ const OWN = { progress: {}, eps: {}, at: {}, list: [], watched: [], searches: []
 const PLAYER = { autonext: '1', fit: '0', speed: '1', skip: '10', audio: '', timeleft: '0', nightsound: '0', voicelevel: '60', boost: '1', bmute: '1', block: '1', bskip: '1', baudio: '1', bsubs: '1', bfit: '1', bmore: '1', bpip: '1', preview: '1', bsleep: '1', blist: '1', suboff: '0', subs: '', subsize: '100', subcolor: 'FFFFFF', subpos: '0', subback: '0', subedge: 'shadow' };
 const OTHER = { theme: 'light', avatar: '0', name: '', glass: 'auto', hidewatched: '0', kidsanime: '0', autoupdate: '1', introsound: '1', parallel: '2', smart: '0' };
 /** Rows of the Settings pages that only mean something on a phone. */
-const PHONE = ['pip', 'background', 'audiosync', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? ['github'] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
+const PHONE = ['pip', 'background', 'audiosync', 'rotlock', 'gbright', 'gvolume', 'gseek', 'gtap', 'ghold', 'holdspeed', 'alerts', 'lock', 'tmdb', 'clearpictures', 'wifi', 'screenoff', 'night', 'autodelete', 'deleteafter', 'autoget', ...(shell ? [] : ['place', 'storage', 'autoupdate', 'update', 'version'])];
 const who = () => read('people', { now: 'main', all: [{ id: 'main', kids: false }], pin: '' }), key = (k, p = who().now) => (p === 'main' ? k : p + ':' + k);
 const event = (n, detail) => dispatchEvent(new CustomEvent(n, { detail }));
 /** Keeps a child out, not a thief: whoever can open the browser's own tools can read everything here anyway. */

@@ -10,6 +10,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 class App : Application() {
+    /** This is the app for old devices (the 32-bit one): it goes without the glass effect. */
+    val old by lazy { applicationInfo.nativeLibraryDir?.endsWith("/arm") == true }
     lateinit var library: Library; private set
     lateinit var store: Store; private set
     lateinit var settings: Settings; private set
