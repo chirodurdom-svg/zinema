@@ -1,5 +1,10 @@
 # Changes
 
+## 2.7.4
+- A new subtitle size goes into the film as soon as you choose it. The last picture stays up while it does.
+- At Home, the app closes on a second press of Back, not the first.
+- On a slow network, a double-tap skip no longer asks for the same place twice.
+
 ## 2.7.3
 **Smoother player on the phone**
 - Double-tap skip stops less: it goes to the nearest whole picture, and taps that follow each other are counted together.

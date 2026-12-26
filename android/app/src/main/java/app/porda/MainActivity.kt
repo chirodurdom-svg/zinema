@@ -328,7 +328,14 @@ class MainActivity : Activity() {
     override fun onBackPressed() {
         intro?.let { it.leave(); return }; val w = web ?: return leaveApp()
         // The pages know the way: from a section of the bar it goes Home, not through every section seen before.
-        w.evaluateJavascript("window.zback?zback():null") { r -> if (r == "null" && w.canGoBack()) w.goBack() else if (r != "true") leaveApp() }
+        w.evaluateJavascript("window.zback?zback():null") { r -> if (r == "null" && w.canGoBack()) w.goBack() else if (r != "true") askToLeave() }
+    }
+    private var backAt = 0L; private var backHint: android.widget.Toast? = null
+    /** At Home one press is easily an accident: the app closes on a second one within two seconds. */
+    private fun askToLeave() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (backAt != 0L && now - backAt < 2000) { backHint?.cancel(); leaveApp(); return }
+        backAt = now; backHint = android.widget.Toast.makeText(this, "Press back again to exit", android.widget.Toast.LENGTH_SHORT).also { it.show() }
     }
     @Suppress("DEPRECATION") private fun leaveApp() { if (!isFinishing) super.onBackPressed() }
 }

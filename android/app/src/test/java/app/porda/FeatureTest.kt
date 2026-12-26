@@ -53,6 +53,13 @@ class FeatureTest {
         assertEquals("two in one", Genres.bit(878) or Genres.bit(14), Genres.mask(listOf(10765))); assertEquals(20, Genres.ALL.size)
         val kid = JSONObject(l.genres()); assertTrue(kid.has("genres")); assertTrue(kid.has("more"))
     }
+    @Test fun backAtHomeAsksTwice() {
+        val m = Robolectric.buildActivity(MainActivity::class.java).setup().get(); shadowOf(Looper.getMainLooper()).idle()
+        val ask = MainActivity::class.java.getDeclaredMethod("askToLeave").apply { isAccessible = true }
+        ask.invoke(m); assertFalse("one press stays", m.isFinishing); assertEquals("Press back again to exit", org.robolectric.shadows.ShadowToast.getTextOfLatestToast())
+        shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS); ask.invoke(m); assertFalse("too long after", m.isFinishing)
+        ask.invoke(m); assertTrue("twice in a row leaves", m.isFinishing)
+    }
     @Test fun cleanVoiceStrength() {
         assertEquals("as it was", 5f, PlayerActivity.band(1000f, 60), 0.01f); assertEquals(-12f, PlayerActivity.band(60f, 60), 0.01f)
         for (l in 20..100 step 10) { assertTrue("more voice", PlayerActivity.band(1000f, l) > PlayerActivity.band(1000f, l - 10)); assertTrue("less rumble", PlayerActivity.band(60f, l) < PlayerActivity.band(60f, l - 10)); for (f in listOf(31f, 62f, 125f, 250f, 1000f, 8000f, 16000f)) assertTrue(PlayerActivity.band(f, l) in -20f..20f) }

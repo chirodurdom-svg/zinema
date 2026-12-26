@@ -140,7 +140,6 @@ class PlayerActivity : Activity() {
     private lateinit var nextButton: ImageButton
     private lateinit var prevButton: ImageButton
     private lateinit var spinner: ProgressBar
-    private lateinit var sample: TextView
     private lateinit var still: android.widget.ImageView
     private lateinit var hint: TextView
     private lateinit var unlock: TextView
@@ -276,7 +275,9 @@ class PlayerActivity : Activity() {
         for ((b, on) in listOf(prevButton to (at > 0), nextButton to (nextClip() != null))) { b.visibility = if (series) View.VISIBLE else View.GONE; b.isEnabled = on; b.isFocusable = on; b.alpha = if (on) 1f else 0.35f }
         listButton.visibility = if (clips.size > 1 && set.on("blist")) View.VISIBLE else View.GONE
         if (still.visibility == View.VISIBLE) ring(true) else spinner.visibility = View.VISIBLE
-        trouble.visibility = View.GONE; startedAt = time; sparse = false; resized = false; sample.visibility = View.GONE; main.removeCallbacks(landed)
+        trouble.visibility = View.GONE; startedAt = time; sparse = false; filling = false; main.removeCallbacks(landed)
+        // A second restart while the old picture is still up: it stays until this one moves.
+        thawing = false; if (still.visibility == View.VISIBLE) { main.removeCallbacks(thaw); main.postDelayed(thaw, 8000) }
         try {
             val v = engine(this, options(set))
             val p = MediaPlayer(v); player = p
@@ -335,7 +336,7 @@ class PlayerActivity : Activity() {
 
     private fun event(p: MediaPlayer, e: MediaPlayer.Event) {
         when (e.type) {
-            MediaPlayer.Event.Buffering -> if (e.buffering < 100f && wantPlay) ring(true) else ring(false)
+            MediaPlayer.Event.Buffering -> { filling = e.buffering < 100f; if (filling && wantPlay) ring(true) else ring(false) }
             MediaPlayer.Event.Playing -> { showPlaying(); offerSmart(); if (!slaves) { slaves = true; clips.getOrNull(at)?.let { c -> c.subs.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) }; ownSub(c.id)?.let { f -> touchedSubs = true; p.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) } } }; soonTracks(); if (muted || boost > 0) loud(); voices(p); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
@@ -394,7 +395,14 @@ class PlayerActivity : Activity() {
     /** A skip goes to the nearest whole picture: that is quick. Where a film has too few of those for a skip forward to get
      *  anywhere, it is noticed once, and from then on that film lands on the exact second going forward. */
     private var sparse = false; private var skipFrom = 0L; private var skipTo = 0L
-    private val landed = Runnable { val p = player ?: return@Runnable; if (wantPlay && time < skipFrom + 2000) { sparse = true; target = skipTo; targetAt = System.currentTimeMillis(); p.setTime(skipTo, false) } }
+    private var filling = false
+    private val landed: Runnable = Runnable { checkLanding() }
+    private fun checkLanding() {
+        val p = player ?: return
+        // While the stream is still filling nothing can be said yet: on a slow network that would ask for the same place twice.
+        if (filling) { main.postDelayed(landed, 800); return }
+        if (wantPlay && time < skipFrom + 2000) { sparse = true; target = skipTo; targetAt = System.currentTimeMillis(); p.setTime(skipTo, false) }
+    }
     private fun jump(by: Long, quiet: Boolean = false) {
         val from = if (target >= 0) target else time
         seek(from + by, quiet, by > 0 && sparse)
@@ -523,7 +531,6 @@ class PlayerActivity : Activity() {
         low.addView(tools, LinearLayout.LayoutParams(-1, -2)); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
         picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = glass(PANEL, 12); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124 + lift) })
-        sample = text("Subtitles will look like this", 18f).apply { setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.BLACK); gravity = Gravity.CENTER; visibility = View.GONE }; root.addView(sample, at(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(112) })
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(LINE); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
         // Read over any picture: nearly black, a bright rim, and below the name so that the two never lie on each other.
         hint = text("", 20f, bold = true).apply { background = box(0xF205070B.toInt(), 26).apply { setStroke(dp(1), 0x80FFFFFF.toInt()) }; setPadding(dp(22), dp(11), dp(22), dp(11)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(84) })
@@ -619,17 +626,9 @@ class PlayerActivity : Activity() {
     private fun hide() { shown = false; controls.visibility = View.GONE; unlock.visibility = View.GONE; fullScreen() }
 
     private fun closeMenu() {
-        val was = panel; panel = ""; menuBox.visibility = View.GONE; sample.visibility = View.GONE; if (was.isNotEmpty()) wake()
-        // The engine takes a new text size only when it starts, so that happens once, after the choosing is over.
-        if (resized) { resized = false; reload() }
+        val was = panel; panel = ""; menuBox.visibility = View.GONE; if (was.isNotEmpty()) wake()
     }
-    private var resized = false; private var startedAt = 0L
-    /** A line in the chosen size and colour where the subtitles go, while the menu is still open. */
-    private fun showSample() {
-        val h = surface(screen)?.height?.takeIf { it > 0 } ?: root.height
-        sample.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, h / (1600 / set.int("subsize").coerceIn(50, 300)).toFloat())
-        sample.setTextColor(0xFF000000.toInt() or (set["subcolor"].toIntOrNull(16) ?: 0xFFFFFF)); sample.visibility = View.VISIBLE
-    }
+    private var startedAt = 0L
     private fun open(what: String) { if (panel == what) { closeMenu(); return }; panel = what; menuBox.visibility = View.VISIBLE; menuBox.scrollTo(0, 0); drawMenu(); if (!root.isInTouchMode) (0 until menu.childCount).map { menu.getChildAt(it) }.firstOrNull { it.isSelected || it.isFocusable }?.requestFocus() ?: menu.requestFocus(View.FOCUS_DOWN); if (what == "eps") menuBox.post { menu.findViewWithTag<View>("now")?.let { v -> menuBox.scrollTo(0, max(0, (v.parent as View).top - dp(60))) } } }
     /** Like on YouTube: a bar, a small step on each side, and the usual speeds below. */
     private fun speedBar() {
@@ -701,7 +700,7 @@ class PlayerActivity : Activity() {
                 val own = clips.getOrNull(at)?.let { ownSub(it.id) }
                 pick(if (own == null) "Add a subtitle file…" else "Choose another subtitle file…", false) { askSub() }; if (own != null) pick("Remove my subtitle file", false) { own.delete(); reload() }
                 head("Text size"); val z = set["subsize"]
-                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; resized = true; showSample() } }
+                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; reload() } }
                 head("Timing: " + if (delay == 0L) "as in the file" else "%.1f s %s".format(abs(delay) / 1e6, if (delay > 0) "later" else "earlier"))
                 pick("Show 0.5 s earlier", false) { delay -= 500_000; p?.setSpuDelay(delay) }; pick("Show 0.5 s later", false) { delay += 500_000; p?.setSpuDelay(delay) }
             }
