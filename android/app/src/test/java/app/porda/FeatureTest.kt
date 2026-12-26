@@ -56,7 +56,7 @@ class FeatureTest {
     @Test fun cleanVoiceStrength() {
         assertEquals("as it was", 5f, PlayerActivity.band(1000f, 60), 0.01f); assertEquals(-12f, PlayerActivity.band(60f, 60), 0.01f)
         for (l in 20..100 step 10) { assertTrue("more voice", PlayerActivity.band(1000f, l) > PlayerActivity.band(1000f, l - 10)); assertTrue("less rumble", PlayerActivity.band(60f, l) < PlayerActivity.band(60f, l - 10)); for (f in listOf(31f, 62f, 125f, 250f, 1000f, 8000f, 16000f)) assertTrue(PlayerActivity.band(f, l) in -20f..20f) }
-        assertEquals(listOf(0, 0, 0, 1, 1, 1, 1, 2, 2, 2), (10..100 step 10).map { PlayerActivity.hold(it) }); assertEquals("60", app.settings["voicelevel"])
+        assertEquals("60", app.settings["voicelevel"])
     }
     @Test fun tenBitsNeedARightChip() {
         fun deep(c: String, p: Int, hevc: Boolean, avc: Boolean) = PlayerActivity.tooDeep(c, p, hevc, avc)

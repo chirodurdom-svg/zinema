@@ -1,5 +1,15 @@
 # Changes
 
+## 2.7.3
+**Smoother player on the phone**
+- Double-tap skip stops less: it goes to the nearest whole picture, and taps that follow each other are counted together.
+- Clean voice goes on and off without restarting the sound.
+- A long jump no longer reloads the film after Clean voice has been changed.
+- A new subtitle size is shown as a sample while you choose, and is put into the film once, when the menu is closed. The last picture stays up meanwhile.
+
+**Also**
+- With glass off, the bottom bar button you leave no longer flashes as a square.
+
 ## 2.7.2
 **Smoother**
 - Clean voice comes on, goes off and changes strength while the film goes on. It is now only in the player's menu, and off unless you turn it on.

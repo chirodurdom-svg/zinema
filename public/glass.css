@@ -183,7 +183,7 @@
 /* glass off: nothing is blurred or bent, and the bottom bar marks its section without the gliding drop */
 .app.lite{--shine:inset 0 0 0 1px #ffffff17,0 6px 18px #0000004d;--g1:#232b39;--g2:#2b3444;--pane:#1b222f;--sheet:#171d28}
 .app.lite *,.app.lite *::before,.app.lite *::after{-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-.app.lite #dock .glob{display:none}.app.lite #dock a.on{background:#ffffff1f;border-radius:28px}
+.app.lite #dock .glob{display:none}.app.lite #dock a{border-radius:28px}.app.lite #dock a.on{background:#ffffff1f}
 .app.old #dock,.app.old #search{background:#1a202b}
 /* over a moving film no pane blurs or bends it: that costs the most there, and made presses stick */
 .app #player :is(.pane,.ctl,.menu,.vbar,.tip,.unlock,.tapplay,.ib){-webkit-backdrop-filter:none!important;backdrop-filter:none!important}

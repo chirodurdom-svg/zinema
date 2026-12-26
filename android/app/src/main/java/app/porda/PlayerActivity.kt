@@ -72,12 +72,9 @@ class PlayerActivity : Activity() {
             if (old != null) closer.execute { try { old.release() } catch (e: Throwable) { } }
             return v
         }
-        private fun options(set: Settings): List<String> = listOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook(set) + nightSound(set)
+        private fun options(set: Settings): List<String> = listOf("--audio-time-stretch", "--no-stats", "--no-video-title-show", "--freetype-rel-fontsize=" + (1600 / set.int("subsize").coerceIn(50, 300))) + subtitleLook(set)
         /** How strong Clean voice is, from 10 to 100; 60 is what it was before there was a bar. */
         private fun strength(set: Settings) = set.int("voicelevel").coerceIn(10, 100)
-        /** The part that holds loud moments back is chosen when the engine is made: gentle, usual or firm. */
-        internal fun hold(level: Int) = if (level < 40) 0 else if (level < 80) 1 else 2
-        private fun nightSound(set: Settings) = if (!set.on("nightsound")) emptyList() else hold(strength(set)).let { h -> listOf("--audio-filter=compressor", "--compressor-threshold=" + listOf(-18, -24, -30)[h], "--compressor-ratio=" + listOf(3, 6, 10)[h], "--compressor-knee=4", "--compressor-attack=10", "--compressor-release=250", "--compressor-makeup-gain=" + listOf(4, 8, 11)[h]) }
         /** How much a tone is raised or lowered: speech up, rumble and hiss down. The engine takes no more than 20. */
         internal fun band(f: Float, level: Int): Float = ((if (f < 100) -12f else if (f < 250) -6f else if (f < 450) 1f else if (f < 4000) 5f else if (f < 7000) 0f else -6f) * level / 60f).coerceIn(-20f, 20f)
         private fun subtitleLook(set: Settings): List<String> {
@@ -107,7 +104,6 @@ class PlayerActivity : Activity() {
     private val sound by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var clips: List<Clip> = emptyList()
     private var at = 0
-    private var engineHold = 1                                   // how firmly this engine holds loud moments back
     private var soft = ""                                        // the video the processor decodes because the chip would show wrong colours
     private var player: MediaPlayer? = null
     private var time = 0L; private var length = 0L
@@ -144,6 +140,7 @@ class PlayerActivity : Activity() {
     private lateinit var nextButton: ImageButton
     private lateinit var prevButton: ImageButton
     private lateinit var spinner: ProgressBar
+    private lateinit var sample: TextView
     private lateinit var still: android.widget.ImageView
     private lateinit var hint: TextView
     private lateinit var unlock: TextView
@@ -254,7 +251,10 @@ class PlayerActivity : Activity() {
             android.view.PixelCopy.request(s, b, { r ->
                 if (r == android.view.PixelCopy.SUCCESS && alive) {
                     val a = IntArray(2); val o = IntArray(2); s.getLocationInWindow(a); root.getLocationInWindow(o)
-                    still.setImageBitmap(b); still.layoutParams = FrameLayout.LayoutParams(s.width, s.height).apply { leftMargin = a[0] - o[0]; topMargin = a[1] - o[1] }; still.visibility = View.VISIBLE
+                    // The copy covers the whole screen, black around the picture: the engine starts in a surface of another size.
+                    val whole = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(whole).apply { drawColor(Color.BLACK); drawBitmap(b, (a[0] - o[0]).toFloat(), (a[1] - o[1]).toFloat(), null) }
+                    still.setImageBitmap(whole); thawing = false; still.visibility = View.VISIBLE
                     main.removeCallbacks(thaw); main.postDelayed(thaw, 8000)
                 }
                 then()
@@ -262,7 +262,8 @@ class PlayerActivity : Activity() {
         } catch (e: Exception) { then() } catch (e: OutOfMemoryError) { then() }
     }
     private fun surface(v: View): android.view.SurfaceView? = v as? android.view.SurfaceView ?: (v as? android.view.ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { surface(g.getChildAt(it)) } }
-    private val thaw = Runnable { still.visibility = View.GONE; still.setImageDrawable(null) }
+    private var thawing = false
+    private val thaw = Runnable { thawing = false; still.visibility = View.GONE; still.setImageDrawable(null) }
     /** The ring only shows for a wait that can be felt. */
     private var ringDue = false
     private val showRing = Runnable { ringDue = false; spinner.visibility = View.VISIBLE }
@@ -274,17 +275,19 @@ class PlayerActivity : Activity() {
         val series = clips.size > 1 && (nextClip() != null || at > 0 && isShow(c))
         for ((b, on) in listOf(prevButton to (at > 0), nextButton to (nextClip() != null))) { b.visibility = if (series) View.VISIBLE else View.GONE; b.isEnabled = on; b.isFocusable = on; b.alpha = if (on) 1f else 0.35f }
         listButton.visibility = if (clips.size > 1 && set.on("blist")) View.VISIBLE else View.GONE
-        spinner.visibility = View.VISIBLE; trouble.visibility = View.GONE
+        if (still.visibility == View.VISIBLE) ring(true) else spinner.visibility = View.VISIBLE
+        trouble.visibility = View.GONE; startedAt = time; sparse = false; resized = false; sample.visibility = View.GONE; main.removeCallbacks(landed)
         try {
-            val v = engine(this, options(set)); engineHold = wantedHold()
+            val v = engine(this, options(set))
             val p = MediaPlayer(v); player = p
+            voices(p)
             if (!behind) { p.attachViews(screen, null, true, false); p.videoScale = FITS[fit].first }
             p.setEventListener { e -> if (alive && player === p) event(p, e) }
             // A file in a folder of the user's own is only reachable through an open handle.
             val m = if (c.uri.scheme == "content") Media(v, contentResolver.openFileDescriptor(c.uri, "r")!!.also { fd = it }.fileDescriptor) else Media(v, c.uri)
             val chip = soft != c.id && app.store.track(c.title, "d") != "soft"; m.setHWDecoderEnabled(chip, false); if (behind) m.addOption(":no-video")
             for (o in listOf(":network-caching=700", ":file-caching=300", ":http-reconnect", ":no-sub-autodetect-file", ":no-mkv-preload-local-dir")) m.addOption(o)
-            if (time > 5000) m.addOption(":start-time=" + (time / 1000))
+            if (time > 5000) m.addOption(":start-time=" + "%.3f".format(java.util.Locale.US, time / 1000.0))
             p.media = m; m.release()
             @Suppress("DEPRECATION") sound.requestAudioFocus(focus, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
             p.play()
@@ -295,14 +298,13 @@ class PlayerActivity : Activity() {
         wake()
     }
 
-    /** The part of Clean voice that holds loud moments back belongs to the engine: -1 is without it. */
-    private fun wantedHold() = if (set.on("nightsound")) hold(strength(set)) else -1
     /** Voices stay, music and explosions go down: loud moments are held back, and the range of speech is lifted above the rest. */
     private fun voices(p: MediaPlayer) {
-        if (!set.on("nightsound")) { try { p.setEqualizer(null) } catch (x: Exception) { }; return }
+        // The equalizer stays in for the whole film, flat while Clean voice is off: putting it in or taking it out restarts
+        // the sound, changing its bands does not. Flat is 12.04 before the bands in this engine: that leaves the loudness as it was.
         try {
-            val e = MediaPlayer.Equalizer.create(); val level = strength(set); e.preAmp = 8f
-            for (i in 0 until MediaPlayer.Equalizer.getBandCount()) e.setAmp(i, band(MediaPlayer.Equalizer.getBandFrequency(i), level))
+            val on = set.on("nightsound"); val e = MediaPlayer.Equalizer.create(); val level = strength(set); e.preAmp = if (on) 8f else 12.04f
+            for (i in 0 until MediaPlayer.Equalizer.getBandCount()) e.setAmp(i, if (on) band(MediaPlayer.Equalizer.getBandFrequency(i), level) else 0f)
             p.setEqualizer(e)
         } catch (x: Exception) { }
     }
@@ -337,13 +339,14 @@ class PlayerActivity : Activity() {
             MediaPlayer.Event.Playing -> { showPlaying(); offerSmart(); if (!slaves) { slaves = true; clips.getOrNull(at)?.let { c -> c.subs.forEach { s -> p.addSlave(IMedia.Slave.Type.Subtitle, s, false) }; ownSub(c.id)?.let { f -> touchedSubs = true; p.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(f), true) } } }; soonTracks(); if (muted || boost > 0) loud(); voices(p); if (audioDelay != 0L) p.setAudioDelay(audioDelay); if (!wantPlay) p.pause(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.Paused -> { showPlaying(); save(); if (behind) SoundService.show(this) }
             MediaPlayer.Event.ESAdded -> soonTracks()
-            MediaPlayer.Event.Vout -> if (e.voutCount > 0 && !colours()) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400); if (still.visibility == View.VISIBLE) { main.removeCallbacks(thaw); main.postDelayed(thaw, 700) } }
+            MediaPlayer.Event.Vout -> if (e.voutCount > 0 && !colours()) { measure(); refit(); main.postDelayed({ if (alive && player === p) refit() }, 400); if (still.visibility == View.VISIBLE) { main.removeCallbacks(thaw); main.postDelayed(thaw, 1500) } }
             MediaPlayer.Event.LengthChanged -> if (e.lengthChanged > 0) length = e.lengthChanged
             MediaPlayer.Event.TimeChanged -> {
                 val t = e.timeChanged
                 // Right after a seek the old position is still reported for a moment.
                 if (target >= 0) { val since = System.currentTimeMillis() - targetAt; if (since > 6000 || (since > 700 && abs(t - target) < 12_000)) target = -1 else return }
                 if (t > 0) { time = t; if (t > 3000) ring(false) }
+                if (still.visibility == View.VISIBLE && !thawing && t > startedAt + 150) { thawing = true; main.removeCallbacks(thaw); main.postDelayed(thaw, 450); ring(false) }
                 if (System.currentTimeMillis() - savedAt > 8000) { save(); if (savedAt != 0L) tries = 0 }
                 if (shown && !dragging) paint()
             }
@@ -388,15 +391,28 @@ class PlayerActivity : Activity() {
 
     // ---- actions
     private fun toggle() { val p = player ?: return; if (p.isPlaying) { wantPlay = false; p.pause() } else { wantPlay = true; p.play() }; wake() }
-    private fun jump(by: Long, quiet: Boolean = false) = seek((if (target >= 0) target else time) + by, quiet, true)
+    /** A skip goes to the nearest whole picture: that is quick. Where a film has too few of those for a skip forward to get
+     *  anywhere, it is noticed once, and from then on that film lands on the exact second going forward. */
+    private var sparse = false; private var skipFrom = 0L; private var skipTo = 0L
+    private val landed = Runnable { val p = player ?: return@Runnable; if (wantPlay && time < skipFrom + 2000) { sparse = true; target = skipTo; targetAt = System.currentTimeMillis(); p.setTime(skipTo, false) } }
+    private fun jump(by: Long, quiet: Boolean = false) {
+        val from = if (target >= 0) target else time
+        seek(from + by, quiet, by > 0 && sparse)
+        if (by > 0 && !sparse) { skipFrom = from; skipTo = from + by; main.postDelayed(landed, 1500) }
+    }
+    private var skipSum = 0L; private var skipAt = 0L
+    /** Taps that follow each other are counted together: +10, +20, +30. */
+    private fun skipHint(by: Long) {
+        val now = System.currentTimeMillis(); if (now - skipAt > 900 || (skipSum < 0) != (by < 0)) skipSum = 0
+        skipSum += by; skipAt = now; hint("${if (by < 0) "−" else "+"}${abs(skipSum) / 1000} seconds")
+    }
     /** @param exact lands on the very second; without it on the nearest whole picture, which is quicker
      *  @param quiet from a gesture: the film moves, the controls stay away unless they are there already */
     private fun seek(to: Long, quiet: Boolean = false, exact: Boolean = false) {
         val p = player ?: return; val t = max(0L, if (length > 0) min(to, length - 2000) else to)
-        val far = abs(t - time) > 60_000
+        main.removeCallbacks(landed)
         target = t; targetAt = System.currentTimeMillis(); time = t
-        // A long jump waits for the picture anyway: the moment to bring the engine up to date with Clean voice. Short skips never do.
-        if (far && engineHold != wantedHold()) { target = -1; reload() } else p.setTime(t, !exact)
+        p.setTime(t, !exact)
         paint(); if (!quiet || shown) wake()
     }
     private fun lock(on: Boolean) { locked = on; panel = ""; menuBox.visibility = View.GONE; if (on) hint("Controls locked"); wake() }
@@ -507,6 +523,7 @@ class PlayerActivity : Activity() {
         low.addView(tools, LinearLayout.LayoutParams(-1, -2)); controls.addView(low, at(-1, -2, Gravity.BOTTOM)); root.addView(controls, at(-1, -1, Gravity.CENTER))
 
         picture = android.widget.ImageView(this).apply { scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = glass(PANEL, 12); setPadding(dp(2), dp(2), dp(2), dp(2)); visibility = View.GONE }; root.addView(picture, at(dp(176), dp(99), Gravity.BOTTOM or Gravity.START).apply { bottomMargin = dp(124 + lift) })
+        sample = text("Subtitles will look like this", 18f).apply { setShadowLayer(dp(3).toFloat(), 0f, dp(1).toFloat(), Color.BLACK); gravity = Gravity.CENTER; visibility = View.GONE }; root.addView(sample, at(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(112) })
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(LINE); isClickable = false }; root.addView(spinner, at(dp(96), dp(96), Gravity.CENTER))
         // Read over any picture: nearly black, a bright rim, and below the name so that the two never lie on each other.
         hint = text("", 20f, bold = true).apply { background = box(0xF205070B.toInt(), 26).apply { setStroke(dp(1), 0x80FFFFFF.toInt()) }; setPadding(dp(22), dp(11), dp(22), dp(11)); visibility = View.GONE }; root.addView(hint, at(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(84) })
@@ -528,7 +545,7 @@ class PlayerActivity : Activity() {
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 if (locked) return true
                 val x = e.x / root.width; val tap = set.on("gtap")
-                if (tap && x < 0.35f) { jump(-skip, true); hint("−${skip / 1000} seconds") } else if (tap && x > 0.65f) { jump(skip, true); hint("+${skip / 1000} seconds") } else toggle()
+                if (tap && x < 0.35f) { jump(-skip, true); skipHint(-skip) } else if (tap && x > 0.65f) { jump(skip, true); skipHint(skip) } else toggle()
                 return true
             }
             override fun onLongPress(e: MotionEvent) {
@@ -601,7 +618,18 @@ class PlayerActivity : Activity() {
     }
     private fun hide() { shown = false; controls.visibility = View.GONE; unlock.visibility = View.GONE; fullScreen() }
 
-    private fun closeMenu() { val was = panel; panel = ""; menuBox.visibility = View.GONE; if (was.isNotEmpty()) wake() }
+    private fun closeMenu() {
+        val was = panel; panel = ""; menuBox.visibility = View.GONE; sample.visibility = View.GONE; if (was.isNotEmpty()) wake()
+        // The engine takes a new text size only when it starts, so that happens once, after the choosing is over.
+        if (resized) { resized = false; reload() }
+    }
+    private var resized = false; private var startedAt = 0L
+    /** A line in the chosen size and colour where the subtitles go, while the menu is still open. */
+    private fun showSample() {
+        val h = surface(screen)?.height?.takeIf { it > 0 } ?: root.height
+        sample.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, h / (1600 / set.int("subsize").coerceIn(50, 300)).toFloat())
+        sample.setTextColor(0xFF000000.toInt() or (set["subcolor"].toIntOrNull(16) ?: 0xFFFFFF)); sample.visibility = View.VISIBLE
+    }
     private fun open(what: String) { if (panel == what) { closeMenu(); return }; panel = what; menuBox.visibility = View.VISIBLE; menuBox.scrollTo(0, 0); drawMenu(); if (!root.isInTouchMode) (0 until menu.childCount).map { menu.getChildAt(it) }.firstOrNull { it.isSelected || it.isFocusable }?.requestFocus() ?: menu.requestFocus(View.FOCUS_DOWN); if (what == "eps") menuBox.post { menu.findViewWithTag<View>("now")?.let { v -> menuBox.scrollTo(0, max(0, (v.parent as View).top - dp(60))) } } }
     /** Like on YouTube: a bar, a small step on each side, and the usual speeds below. */
     private fun speedBar() {
@@ -673,7 +701,7 @@ class PlayerActivity : Activity() {
                 val own = clips.getOrNull(at)?.let { ownSub(it.id) }
                 pick(if (own == null) "Add a subtitle file…" else "Choose another subtitle file…", false) { askSub() }; if (own != null) pick("Remove my subtitle file", false) { own.delete(); reload() }
                 head("Text size"); val z = set["subsize"]
-                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; reload() } }
+                for ((k, s) in listOf("75" to "Small", "100" to "Normal", "133" to "Large", "175" to "Very large")) pick(s, z == k) { if (z != k) { set["subsize"] = k; resized = true; showSample() } }
                 head("Timing: " + if (delay == 0L) "as in the file" else "%.1f s %s".format(abs(delay) / 1e6, if (delay > 0) "later" else "earlier"))
                 pick("Show 0.5 s earlier", false) { delay -= 500_000; p?.setSpuDelay(delay) }; pick("Show 0.5 s later", false) { delay += 500_000; p?.setSpuDelay(delay) }
             }
@@ -708,8 +736,8 @@ class PlayerActivity : Activity() {
         }
         if (trouble.visibility == View.VISIBLE || panel.isNotEmpty()) return super.dispatchKeyEvent(e)
         if (!shown && !locked) when (k) {
-            KeyEvent.KEYCODE_DPAD_LEFT -> { jump(-skip, true); hint("−${skip / 1000} seconds"); return true }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> { jump(skip, true); hint("+${skip / 1000} seconds"); return true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { jump(-skip, true); skipHint(-skip); return true }
+            KeyEvent.KEYCODE_DPAD_RIGHT -> { jump(skip, true); skipHint(skip); return true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { wake(); playButton.requestFocus(); return true }
         }
         wake()
