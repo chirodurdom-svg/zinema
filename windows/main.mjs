@@ -1,6 +1,6 @@
 // Zinema for Windows: starts the same server as the website, for this PC only, and shows it in a window of its own.
 // It adds what a browser cannot do: a list of downloads that can be paused, and updates from GitHub.
-import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, shell, utilityProcess } from 'electron';
+import { app, BrowserWindow, Menu, Notification, dialog, ipcMain, screen, shell, utilityProcess } from 'electron';
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -117,6 +117,8 @@ ipcMain.on('info', (e) => { e.returnValue = JSON.stringify({ version, folder: fo
 ipcMain.on('add', (e, title, ids) => { if (typeof title === 'string' && Array.isArray(ids)) add(title, ids.map(String)); });
 ipcMain.on('download', (e, what, id) => control(String(what), String(id)));
 ipcMain.on('act', async (e, what) => {
+  if (mini && e.sender === mini.webContents && !['update', 'skipupdate'].includes(what)) return;   // the small window never moves the large one
+  if (what === 'play1' && mini) mini.close();   // one film at a time
   if (what === 'update') { if (up.state === 'available') load(); else if (up.state === 'ready') install(); else look(); }
   if (what === 'skipupdate' && up.name) { state.skip = up.name; save(); tell({}); }
   if (what === 'auto0' || what === 'auto1') { state.auto = what === 'auto1'; save(); }
@@ -125,6 +127,32 @@ ipcMain.on('act', async (e, what) => {
   if (what === 'play0') { if (was === false && win.isFullScreen()) full(false); was = null; }
   if (what === 'togglefull') full(!win.isFullScreen()); if (what === 'unfull') full(false); if (what === 'min') win.minimize(); if (what === 'close') win.close();
   if (what === 'folder') { const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'], defaultPath: folder() }); if (!r.canceled) { state.folder = r.filePaths[0]; save(); win.webContents.send('settings', JSON.stringify({ folder: folder(), free: space() })); } }
+});
+
+// Picture in picture: a small window of the app's own, above every other program, playing the same page.
+const SMALL = 320;
+let mini = null, miniFull = false, ratio = 16 / 9;
+function openMini(url, shape) {
+  mini?.close(); ratio = Math.min(2.4, Math.max(1.3, shape || 16 / 9)); miniFull = win.isFullScreen();
+  const area = screen.getDisplayMatching(win.getBounds()).workArea, most = Math.round(area.width * 0.7), width = Math.min(most, Math.max(SMALL, state.mini || 480)), height = Math.round(width / ratio);
+  mini = new BrowserWindow({ x: area.x + area.width - width - 24, y: area.y + area.height - height - 24, width, height, minWidth: SMALL, minHeight: Math.round(SMALL / ratio), maxWidth: most, maxHeight: Math.round(most / ratio), frame: false, show: false, alwaysOnTop: true, fullscreenable: false, maximizable: false, backgroundColor: '#000000', title: 'Zinema, picture in picture', icon: path.join(here, 'build', 'icon.ico'),
+    webPreferences: { preload: path.join(here, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: false, additionalArguments: ['--zinema-mini'] } });
+  const own = mini; own.setAlwaysOnTop(true, 'screen-saver'); own.setAspectRatio(ratio); own.once('ready-to-show', () => own.show());
+  own.on('close', () => { state.mini = own.getBounds().width; write(); }); own.on('closed', () => { if (mini === own) mini = null; });
+  own.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); own.webContents.on('will-navigate', (e) => e.preventDefault());
+  own.loadURL(new URL(url, home()).href);
+}
+ipcMain.on('pip', (e, op, arg) => {
+  if (e.sender === win?.webContents) { if (op === 'open' && /^\/watch\/[\w-]+\/[\w-]+$/.test(arg?.url)) openMini(arg.url, +arg.ratio); return; }
+  if (!mini || e.sender !== mini.webContents) return;
+  const b = mini.getBounds();
+  if (op === 'move') mini.setBounds({ x: b.x + Math.round(+arg.x || 0), y: b.y + Math.round(+arg.y || 0), width: b.width, height: b.height });
+  if (op === 'size' && +arg > 0) {   // grows and shrinks about its middle
+    const most = Math.round(screen.getDisplayMatching(b).workArea.width * 0.7), width = Math.min(most, Math.max(SMALL, Math.round(b.width * +arg))), height = Math.round(width / ratio);
+    mini.setBounds({ x: b.x + Math.round((b.width - width) / 2), y: b.y + Math.round((b.height - height) / 2), width, height });
+  }
+  if (op === 'back' && /^\/watch\/[\w-]+\/[\w-]+$/.test(arg)) { if (win.isMinimized()) win.restore(); win.show(); win.moveTop(); win.focus(); if (miniFull) full(true); win.webContents.send('minireturn', arg); mini.close(); }
+  if (op === 'close') mini.close();
 });
 
 // Maximized means full screen here. The buttons of the window are then drawn by the page, at the upper edge.
@@ -138,7 +166,7 @@ async function start() {
   win.on('maximize', () => { if (Date.now() - leaving > 800) setImmediate(() => full(true)); });
   win.on('enter-full-screen', () => win.webContents.send('full', true));
   win.on('leave-full-screen', () => { leaving = Date.now(); if (win.isMaximized()) win.unmaximize(); win.webContents.send('full', false); });
-  win.on('close', () => { state.max = win.isFullScreen() && was !== false; if (!state.max) state.size = win.getNormalBounds(); write(); });
+  win.on('closed', () => mini?.close()); win.on('close', () => { state.max = win.isFullScreen() && was !== false; if (!state.max) state.size = win.getNormalBounds(); write(); });
   // Only the own pages are shown here; a link to anywhere else opens in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => { if (!url.startsWith(home())) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });

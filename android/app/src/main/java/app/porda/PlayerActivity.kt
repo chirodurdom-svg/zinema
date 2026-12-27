@@ -2,7 +2,10 @@ package app.porda
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.graphics.drawable.Icon
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -53,6 +56,7 @@ import kotlin.math.roundToInt
 /** The video player. libVLC plays every file as it is on the server, so nothing has to be converted. */
 class PlayerActivity : Activity() {
     companion object {
+        private const val PIP = "app.zinema.PIP"
         fun stream(c: Context, title: String, file: String): Intent = Intent(c, PlayerActivity::class.java).putExtra("title", title).putExtra("file", file)
         fun saved(c: Context, file: String): Intent = Intent(c, PlayerActivity::class.java).putExtra("file", file).putExtra("saved", true)
         /** The screen sizes, in the order the button goes through them. */
@@ -119,6 +123,7 @@ class PlayerActivity : Activity() {
     private var locked = false; private var shown = true; private var dragging = false
     private var savedAt = 0L; private var panel = ""; private var alive = true; private var noisy = false
     private var behind = false; private var floated = false      // sound only, screen away; was in the small window
+    private var stopped = false
     private var held = false; private var swipe = -1L; private var fd: android.os.ParcelFileDescriptor? = null
     private var audioDelay = 0L
     private var muted = false
@@ -159,7 +164,10 @@ class PlayerActivity : Activity() {
         audioDelay = set.int("audiosync") * 1000L
         if (set.on("rotlock")) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
         set["bright"].toFloatOrNull()?.let { b -> window.attributes = window.attributes.apply { screenBrightness = b.coerceIn(0.01f, 1f) } }   // as it was left last time
+        // One film at a time: a new one takes the place of the one still floating in the small window.
+        Remote.player?.takeIf { it !== this }?.let { it.save(); it.finish() }
         Remote.player = this
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(pipKeys, IntentFilter(PIP), RECEIVER_NOT_EXPORTED) else @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(pipKeys, IntentFilter(PIP))
         if (savedAt == 0L) app.health.mark("player")
         build(); setContentView(root); fullScreen()
         val again = saved?.getString("file")
@@ -223,19 +231,21 @@ class PlayerActivity : Activity() {
 
     // ---- Smart download: while an episode from this phone is watched, the next one is fetched
     private val smart = Runnable { smartNext() }
+    /** Time to think again: switched off within it, nothing is downloaded. */
+    private val SMART_WAIT = 30_000L
     private fun smartSoon(ms: Long) { main.removeCallbacks(smart); main.postDelayed(smart, ms) }
     private fun smartNext() {
-        val c = clips.getOrNull(at) ?: return; if (!set.on("smart") || !series(c)) return; if (player?.isPlaying != true) { smartSoon(5000); return }
+        val c = clips.getOrNull(at) ?: return; if (!app.store.smart(c.title) || !series(c)) return; if (player?.isPlaying != true) { smartSoon(5000); return }
         thread { val r = try { app.downloads.smart(c.title, c.id) } catch (e: Exception) { null }; main.post { if (alive && clips.getOrNull(at)?.id == c.id) { if (r == null) smartSoon(15_000) else if (r.isNotEmpty()) hint("Next episode is downloading") } } }
     }
     private fun series(c: Clip) = app.library.state.byId[c.title]?.show ?: c.group.isNotEmpty()
-    /** Once each time a series is opened while Smart download is off: a switch for it, for four and a half seconds. */
+    /** The first time a series is played: a switch for its Smart download, for three and a half seconds. */
     private fun offerSmart() {
-        val c = clips.getOrNull(at) ?: return; if (tipped || behind || locked || set.on("smart") || app.profiles.current.kids || !series(c)) return; tipped = true
+        val c = clips.getOrNull(at) ?: return; if (tipped || behind || locked || app.store.track(c.title, "m") != null || app.profiles.current.kids || !series(c)) return; tipped = true; app.store.track(c.title, "m", "0")
         val v = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = glass(0xD9161B24.toInt(), 24); setPadding(dp(6), dp(8), dp(6), dp(12)); isClickable = true }
-        v.addView(switch("Smart download", false) { on -> set["smart"] = if (on) "1" else "0"; if (on) smartSoon(20_000); main.removeCallbacks(clearTip); main.postDelayed(clearTip, 1600) })
-        v.addView(text("While you watch a downloaded episode, the next one downloads by itself.", 13f, DIM).apply { setPadding(dp(16), 0, dp(16), 0) })
-        tip = v; root.addView(v, at(dp(300), -2, Gravity.START or Gravity.BOTTOM).apply { leftMargin = dp(20); bottomMargin = dp(132 + lift) }); main.postDelayed(clearTip, 4500)
+        v.addView(switch("Smart download", false) { on -> app.store.track(c.title, "m", if (on) "1" else "0"); if (on) smartSoon(SMART_WAIT); main.removeCallbacks(clearTip); main.postDelayed(clearTip, 1600) })
+        v.addView(text("While you watch this series, the next episode downloads by itself.", 13f, DIM).apply { setPadding(dp(16), 0, dp(16), 0) })
+        tip = v; root.addView(v, at(dp(300), -2, Gravity.START or Gravity.BOTTOM).apply { leftMargin = dp(20); bottomMargin = dp(132 + lift) }); main.postDelayed(clearTip, 3500)
     }
     private val clearTip = Runnable { tip?.let { root.removeView(it) }; tip = null }
 
@@ -269,7 +279,7 @@ class PlayerActivity : Activity() {
     private fun ring(on: Boolean) { if (!on) { ringDue = false; main.removeCallbacks(showRing); spinner.visibility = View.GONE } else if (spinner.visibility != View.VISIBLE && !ringDue) { ringDue = true; main.postDelayed(showRing, 350) } }
     private fun begin(from: Long) {
         val c = clips.getOrNull(at) ?: return
-        smartSoon(25_000); app.downloads.opened(c.id); sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
+        smartSoon(SMART_WAIT); app.downloads.opened(c.id); sweep(); close(); time = max(0, from); length = 0; target = -1; slaves = false; touchedAudio = false; touchedSubs = false; wantPlay = true
         heading.text = c.name; about(c, c.res)
         val series = clips.size > 1 && (nextClip() != null || at > 0 && isShow(c))
         for ((b, on) in listOf(prevButton to (at > 0), nextButton to (nextClip() != null))) { b.visibility = if (series) View.VISIBLE else View.GONE; b.isEnabled = on; b.isFocusable = on; b.alpha = if (on) 1f else 0.35f }
@@ -433,9 +443,19 @@ class PlayerActivity : Activity() {
     private fun resize(to: Int) { fit = to; player?.videoScale = FITS[to].first; hint(FITS[to].second) }
     private fun enterPip() {
         if (Build.VERSION.SDK_INT < 26) return
-        try { val v = player?.currentVideoTrack; val r = if (v != null && v.width > 0 && v.height > 0) Rational((v.width * 100L / v.height).toInt().coerceIn(50, 230), 100) else Rational(16, 9)
-            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(r).build()) } catch (e: Exception) { hint("Picture in picture is switched off on this phone") }
+        try { enterPictureInPictureMode(pipParams()) } catch (e: Exception) { hint("Picture in picture is switched off on this phone") }
     }
+
+    /** The shape of the film, and back, play or pause, forward: Android shows them on a tap of the small window and hides them again. It adds the cross and the way back itself. */
+    @androidx.annotation.RequiresApi(26) private fun pipParams(): PictureInPictureParams {
+        val v = player?.currentVideoTrack; val r = if (v != null && v.width > 0 && v.height > 0) Rational((v.width * 100L / v.height).toInt().coerceIn(50, 230), 100) else Rational(16, 9)
+        fun key(n: Int, icon: Int, name: String) = RemoteAction(Icon.createWithResource(this, icon), name, name,
+            PendingIntent.getBroadcast(this, n, Intent(PIP).setPackage(packageName).putExtra("key", n), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
+        val step = set.int("skip"); val on = player?.isPlaying == true
+        val all = listOf(key(1, R.drawable.turn_back, "Back $step seconds"), key(2, if (on) R.drawable.pause else R.drawable.play, if (on) "Pause" else "Play"), key(3, R.drawable.turn_forward, "Forward $step seconds"))
+        return PictureInPictureParams.Builder().setAspectRatio(r).setActions(all.take(maxNumPictureInPictureActions)).build()
+    }
+    private val pipKeys = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { when (i.getIntExtra("key", 0)) { 1 -> jump(-skip, true); 2 -> toggle(); 3 -> jump(skip, true) } } }
 
     // ---- the picture on screen
     private fun box(color: Int, radius: Int = 8) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
@@ -608,7 +628,8 @@ class PlayerActivity : Activity() {
 
     private fun showPlaying() { val on = player?.isPlaying == true; playButton.setImageResource(if (on) R.drawable.pause else R.drawable.play); if (!on) ring(false)
         // The screen may go dark on its own once nothing is playing.
-        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+        if (on) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (Build.VERSION.SDK_INT >= 26 && isInPictureInPictureMode) try { setPictureInPictureParams(pipParams()) } catch (e: Exception) { } }
     private fun paint() { val t = if (target >= 0) target else time; now.text = clock(t); total.text = if (set.on("timeleft")) "−" + clock(length - t) else clock(length); if (!dragging && length > 0) bar.progress = (t * 1000 / length).toInt() }
     private val clearHint = Runnable { hint.visibility = View.GONE }
     private var grabbed = 0L
@@ -713,6 +734,7 @@ class PlayerActivity : Activity() {
             "more" -> {
                 head("Speed"); speedBar()
                 head("Sound"); toggleRow("Clean voice", set.on("nightsound")) { on -> set["nightsound"] = if (on) "1" else "0"; player?.let { voices(it) }; drawMenu() }; if (set.on("nightsound")) voiceBar()
+                clips.getOrNull(at)?.takeIf { series(it) && !app.profiles.current.kids }?.let { c -> head("This series"); toggleRow("Smart download", app.store.smart(c.title)) { on -> app.store.track(c.title, "m", if (on) "1" else "0"); if (on) smartSoon(SMART_WAIT); drawMenu() } }
                 val t = clips.getOrNull(at)?.title; if (t != null && !behind) { val fixed = app.store.track(t, "d") == "soft"; head("Picture"); pick("Fix wrong colours", fixed) { app.store.track(t, "d", if (fixed) "" else "soft"); reload() } }
                 head("Audio sync: " + if (audioDelay == 0L) "as in the file" else "%.2f s %s".format(abs(audioDelay) / 1e6, if (audioDelay > 0) "later" else "earlier"))
                 pick("Sound 0.05 s earlier", false) { audioDelay -= 50_000; p?.setAudioDelay(audioDelay) }; pick("Sound 0.05 s later", false) { audioDelay += 50_000; p?.setAudioDelay(audioDelay) }
@@ -756,7 +778,7 @@ class PlayerActivity : Activity() {
     override fun onWindowFocusChanged(has: Boolean) { super.onWindowFocusChanged(has); if (has) fullScreen() }
     override fun onPictureInPictureModeChanged(on: Boolean, c: Configuration) {
         super.onPictureInPictureModeChanged(on, c)
-        if (on) { clearTip.run(); closeMenu(); hide(); hint.visibility = View.GONE } else wake()
+        if (on) { clearTip.run(); closeMenu(); hide(); hint.visibility = View.GONE } else if (stopped) finish() else wake()   // closed with its cross, not opened again
     }
 
     override fun onUserLeaveHint() {
@@ -766,7 +788,7 @@ class PlayerActivity : Activity() {
     override fun onNewIntent(i: Intent) { super.onNewIntent(i) }   // tapping the notification only brings the player back
 
     override fun onStart() {
-        super.onStart(); floated = false
+        super.onStart(); floated = false; stopped = false
         if (!noisy) { registerReceiver(unplugged, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)); noisy = true }
         if (behind) {   // it played on as sound only: the picture comes back where the sound is
             val on = player?.isPlaying == true; behind = false; SoundService.hide(this)
@@ -783,13 +805,14 @@ class PlayerActivity : Activity() {
         if (!staysAsSound() && player?.isPlaying == true) { wantPlay = false; player?.pause() }
     }
     override fun onStop() {
-        super.onStop(); save()
+        super.onStop(); save(); stopped = true
         if (staysAsSound() && SoundService.show(this)) {
             behind = true; val p = player
             try { p?.setVideoTrackEnabled(false); p?.detachViews() } catch (e: Exception) { }
             return
         }
         away()
+        if (floated && !(Build.VERSION.SDK_INT >= 24 && isInPictureInPictureMode)) finish()   // the small window was closed
     }
     private fun away() {
         close()
@@ -805,9 +828,9 @@ class PlayerActivity : Activity() {
     val sounding: Boolean get() = player?.isPlaying == true
 
     override fun onDestroy() {
-        alive = false; main.removeCallbacksAndMessages(null); if (Remote.player === this) Remote.player = null
+        alive = false; main.removeCallbacksAndMessages(null); try { unregisterReceiver(pipKeys) } catch (e: Exception) { }; if (Remote.player === this) Remote.player = null
         if (behind) { behind = false; SoundService.hide(this) }
         if (seenFile.isEmpty() && length > 60_000 && time > length * 0.97) seenToEnd()
-        away(); val d = app.downloads; if (d.playing == clips.getOrNull(at)?.id) d.playing = ""; closer.execute { d.expire() }; super.onDestroy()
+        away(); val d = app.downloads; if (Remote.player == null && d.playing == clips.getOrNull(at)?.id) d.playing = ""; closer.execute { d.expire() }; super.onDestroy()
     }
 }

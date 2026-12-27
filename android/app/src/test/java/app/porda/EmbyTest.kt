@@ -49,8 +49,8 @@ class EmbyTest {
         l.only = setOf("animation"); assertEquals("a child sees only animation", listOf("Paper Moon Cat"), l.shown.titles.map { it.title }); l.only = null
 
         // Smart download: only for a series, only after an episode that is on the phone, one at a time
-        val d = app.downloads; val show = t["Harbour Lights"]!!.id; assertEquals("+1", d.addAll(show, listOf(w[0].id))); app.settings["smart"] = "1"; assertEquals("not downloaded yet", "", d.smart(show, w[0].id))
-        d.find(w[0].id)!!.state = "done"; app.settings["smart"] = "0"; assertEquals("off", "", d.smart(show, w[0].id)); assertNull(d.find(w[1].id)); app.settings["smart"] = "1"
+        val d = app.downloads; val show = t["Harbour Lights"]!!.id; assertEquals("+1", d.addAll(show, listOf(w[0].id))); app.store.track(show, "m", "1"); assertEquals("not downloaded yet", "", d.smart(show, w[0].id))
+        d.find(w[0].id)!!.state = "done"; app.store.track(show, "m", "0"); assertEquals("off", "", d.smart(show, w[0].id)); assertNull(d.find(w[1].id)); app.store.track(show, "m", "1")
         assertEquals("Season 1 Episode 2", d.smart(show, w[0].id)); assertEquals("queued", d.find(w[1].id)!!.state); assertEquals("once", "", d.smart(show, w[0].id)); assertNull(d.find(w[2].id))
         assertEquals("+1", d.addAll(show, listOf(w[4].id))); d.find(w[4].id)!!.state = "done"; assertEquals("the last one", "", d.smart(show, w[4].id))
         assertEquals("+1", d.addAll(q.id, listOf(v.id))); d.find(v.id)!!.state = "done"; assertEquals("a film", "", d.smart(q.id, v.id)); for (x in listOf(w[0], w[1], w[4], v)) d.delete(x.id)

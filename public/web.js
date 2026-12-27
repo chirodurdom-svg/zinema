@@ -16,13 +16,14 @@ const pick = (accept, then) => { const i = document.createElement('input'); i.ty
 let photo = '';
 
 export const native = {
-  web: true, shell: !!shell, hide: new Set(PHONE), tv: () => false, ready() {},
+  web: true, shell: !!shell, mini: !!shell?.mini, pip: (op, arg) => shell?.pip(op, arg), hide: new Set(PHONE), tv: () => false, ready() {},
   state: () => JSON.stringify(Object.fromEntries(Object.entries(OWN).map(([k, d]) => [k, read(key(k), d)]))),
   put: (k, v) => write(key(k), JSON.parse(v)),
   forget(id) { for (const k of ['progress']) { const o = read(key(k), {}); delete o[id]; write(key(k), o); } write(key('watched'), read(key('watched'), []).filter((x) => x !== id)); },
   track(title, kind, v) { const t = read(key('tracks'), {}); if (v === undefined) return t[title]?.[kind]; (t[title] ??= {})[kind] = v; write(key('tracks'), t); },
-  setting, settings: () => JSON.stringify({ ...Object.fromEntries([...Object.keys(PLAYER), ...Object.keys(OTHER)].map((k) => [k, setting(k)])), place: 'folder', places: shell ? [{ id: 'folder', name: shell.info().folder, free: shell.info().free }] : [], free: shell ? shell.info().free : -1, wifi: false, pictures: 0, version: shell ? shell.info().version : '' }),
-  set(k, v) { write(PERSONAL.includes(k) ? key('set.' + k) : 'set.' + k, v); if (k === 'autoupdate') shell?.act('auto' + v); if (k === 'parallel') shell?.act('many' + v); },
+  setting, settings: () => JSON.stringify({ ...Object.fromEntries([...Object.keys(PLAYER), ...Object.keys(OTHER)].map((k) => [k, setting(k)])), smart: Object.values(read(key('tracks'), {})).some((x) => x.m === '1') ? '1' : '0', place: 'folder', places: shell ? [{ id: 'folder', name: shell.info().folder, free: shell.info().free }] : [], free: shell ? shell.info().free : -1, wifi: false, pictures: 0, version: shell ? shell.info().version : '' }),
+  // Smart download is chosen series by series in the player; off in Settings is off for all of them.
+  set(k, v) { if (k === 'smart') { if (v === '0') { const t = read(key('tracks'), {}); for (const x of Object.values(t)) if (x.m) x.m = '0'; write(key('tracks'), t); } return; } write(PERSONAL.includes(k) ? key('set.' + k) : 'set.' + k, v); if (k === 'autoupdate') shell?.act('auto' + v); if (k === 'parallel') shell?.act('many' + v); },
   profiles() { const w = who(), me = w.all.find((x) => x.id === w.now) || w.all[0]; return JSON.stringify({ now: me.id, kids: me.kids, pin: !!w.pin, all: w.all.map((x) => ({ ...x, name: setting('name', x.id), avatar: setting('avatar', x.id) })) }); },
   person(what, a, b) {
     const w = who(), me = w.all.find((x) => x.id === w.now);
@@ -60,9 +61,9 @@ export const native = {
     if (shell) return shell.add(title, l);
     l.forEach((f, n) => setTimeout(() => { const a = document.createElement('a'); a.href = '/file/' + f; a.download = ''; document.body.append(a); a.click(); a.remove(); }, n * 700)); return '+' + l.length;
   },
-  /** Smart download: is this file on the PC, and does the next one still have to come? @return 'yes' once it is in the line */
+  /** Smart download: is it on for this series, and does the next episode still have to come? @return 'yes' once it is in the line */
   smart(title, file, next) {
-    const l = JSON.parse(native.downloads()); if (setting('smart') !== '1' || !next || !l.some((d) => d.id === file && d.state === 'done')) return '';
+    const l = JSON.parse(native.downloads()); if (native.track(title, 'm') !== '1' || !next) return '';
     if (l.some((d) => d.id === next)) return 'had'; shell.add(title, [next]); return 'yes';
   },
   update: () => (shell ? shell.update() : '{"state":"idle","ask":false}'),

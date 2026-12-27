@@ -58,7 +58,7 @@ const pages = {
     if (!h.hero.length && !h.rows.some((r) => r.items.length)) return `<div class="page"><h1>Getting the list of films</h1><p class="note">The first time takes about 15 seconds. This page fills in by itself.</p></div>`;
     const flow = !native.tv() && h.hero.length ? (h.hero.length > 2 ? [h.hero.at(-1), ...h.hero.slice(0, -1)] : h.hero) : null;   // the first one starts in the middle
     if (flow) after = () => startFlow();
-    return (flow ? `<div class="flowbox"><section class="flow" aria-label="Highlights">${flow.map((i, n) => `<a class="fcard" href="/t/${i.id}" data-id="${i.id}" draggable="false"><div class="fin"><img alt="" draggable="false" ${n > 2 ? 'loading="lazy"' : ''} decoding="async" src="${art(i)}"><div><h2>${esc(i.title)}</h2><p>${[years(i), resName(i.res), i.audio].filter(Boolean).map(esc).join(' · ')}</p><button class="btn main" data-play="${i.id}">Play</button></div></div></a>`).join('')}</section>${WIDE ? `<button class="fnav l" aria-label="Previous film">${pic('<path d="m15 5-7 7 7 7"/>')}</button><button class="fnav r" aria-label="Next film">${pic(ICONS.right)}</button>` : ''}</div>` : `<section class="hero" aria-label="Highlights">${h.hero.map((i, n) => `<div class="slide ${n ? '' : 'on'}"><img alt="" ${n ? 'loading="lazy"' : ''} src="/frame/${i.id}?w=1600"><div class="in"><img alt="" src="/img/${i.id}?w=640&v=${i.art}2"><div><h1>${esc(i.title)}</h1><div class="facts">${facts(i)}</div><div class="go"><a class="btn main" href="/watch/${i.id}">Play</a><a class="btn" href="/t/${i.id}">Details</a></div></div></div></div>`).join('')}
+    return (flow ? `<div class="flowbox"><section class="flow" aria-label="Highlights">${flow.map((i, n) => `<a class="fcard" href="/t/${i.id}" data-id="${i.id}" draggable="false"><div class="fin" style="--art:url('${art(i)}')"><img alt="" draggable="false" ${n > 2 ? 'loading="lazy"' : ''} decoding="async" src="${art(i)}"><div><h2>${esc(i.title)}</h2><p>${[years(i), resName(i.res), i.audio].filter(Boolean).map(esc).join(' · ')}</p><button class="btn main" data-play="${i.id}">Play</button></div></div></a>`).join('')}</section>${WIDE ? `<button class="fnav l" aria-label="Previous film">${pic('<path d="m15 5-7 7 7 7"/>')}</button><button class="fnav r" aria-label="Next film">${pic(ICONS.right)}</button>` : ''}</div>` : `<section class="hero" aria-label="Highlights">${h.hero.map((i, n) => `<div class="slide ${n ? '' : 'on'}"><img alt="" ${n ? 'loading="lazy"' : ''} src="/frame/${i.id}?w=1600"><div class="in"><img alt="" src="/img/${i.id}?w=640&v=${i.art}2"><div><h1>${esc(i.title)}</h1><div class="facts">${facts(i)}</div><div class="go"><a class="btn main" href="/watch/${i.id}">Play</a><a class="btn" href="/t/${i.id}">Details</a></div></div></div></div>`).join('')}
       <div class="dots">${h.hero.map((i, n) => `<button data-slide="${n}" class="${n ? '' : 'on'}" aria-label="${esc(i.title)}"><i></i></button>`).join('')}</div></section>`) + `${native ? `<div class="quick"><button class="btn" data-lucky>${pic(ICONS.dice)}Surprise me</button>${(status.servers || 1) > 1 && !kid() ? `<a class="btn" href="/servers">${pic(ICONS.lines)}${esc(status.server || '')}</a>` : ''}</div>` : ''}`
       + row('Continue watching', going, '', (i) => { const p = seen[i.id]; return { progress: Math.max(2, Math.round((p.t / p.d) * 100)), href: `/watch/${i.id}/${p.f}`, remove: true }; })
       + h.rows.map((r) => row(r.title, r.items, r.more, { cat: !r.more?.startsWith('/c/') })).join('');
@@ -144,7 +144,7 @@ const pages = {
       + block('Reset', 'd', [['do', 'resetplayer', ICONS.reset, 'Reset player settings', 'History and downloads stay']]),
     downloads: () => { const used = JSON.parse(native.downloads()).reduce((n, d) => n + d.got, 0), free = v.free;
       return block('Downloads', 'a', [['plain', 'storage', ICONS.folder, 'Storage', `${gb(used)} used by downloads${free >= 0 ? ` · ${gb(free)} free` : ''}`]], (free >= 0 ? `<div class="meter"><i style="width:${Math.max(1, (used / (used + free || 1)) * 100)}%"></i></div>` : '')
-        + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('parallel', ICONS.lines, 'Downloads at the same time'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ...(v.autodelete === '1' ? [pick('deleteafter', ICONS.clock, 'When to delete')] : []), ['switch', 'smart', ICONS.next, 'Smart download', 'The next episode, while you watch a downloaded one'], ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); },
+        + [['place', 'place', ICONS.folder, 'Download location', 'For new downloads', v.places.find((p) => p.id === v.place)?.name], ['switch', 'wifi', ICONS.wifi, 'Download on Wi-Fi only', ''], ['do', 'screenoff', ICONS.battery, 'Download with screen off', '', v.screenoff ? 'On' : 'Turn on'], pick('parallel', ICONS.lines, 'Downloads at the same time'), ['switch', 'night', ICONS.moon, 'Download at night', 'Between 1:00 and 7:00'], ['switch', 'autodelete', TAB.bin.replace(/<\/?svg[^>]*>/g, ''), 'Delete after watching', ''], ...(v.autodelete === '1' ? [pick('deleteafter', ICONS.clock, 'When to delete')] : []), ['do', 'smart', ICONS.next, 'Smart download', 'Turned on in the player, series by series', v.smart === '1' ? 'Turn off all' : 'Off'], ['switch', 'autoget', ICONS.get, 'Download new episodes', 'For series on your watchlist']].map(row).join('')); },
     app: () => (who.kids ? '' : block('Server', 'a', [['do', 'server', ICONS.lines, 'Films come from', 'Change it or add one', status.server || 'DhakaFlix']])) + block('App', 'a', [['switch', 'alerts', ICONS.bell, 'Tell me about new episodes', 'For series on your watchlist'], ['switch', 'hidewatched', ICONS.check, 'Hide what I watched', 'Search still finds it'], ['switch', 'introsound', ICONS.sound, 'Sound of the opening'], ...(v.old ? [] : [pick('glass', ICONS.drop, 'Glass effect', 'Auto picks clear, blur or off to suit this device')]), ['switch', 'lock', ICONS.lock, 'App lock', 'Asks for your fingerprint or screen lock'], ['do', 'tmdb', ICONS.star, 'Rating, story and cast', v.tmdbready ? 'From themoviedb.org' : 'With your own free key from themoviedb.org', v.tmdbset ? 'Your key' : v.tmdbready ? 'On' : 'Off'], ['do', 'backup', ICONS.get, 'Back up', 'History, watchlists and settings in one file'], ['do', 'restore', ICONS.reset, 'Restore a backup', 'Replaces what is here now'], ['do', 'clearhistory', ICONS.clock, 'Clear history', ''], ['do', 'clearpictures', ICONS.photo, 'Clear saved posters', `${gb(v.pictures)}. `], ['plain', 'version', ICONS.info, 'Zinema version', '', v.version], ...(v.safe ? [['do', 'safe', ICONS.info, 'Safe mode is on', 'Tap to go back to normal']] : [])])
       + (WEB && !native.shell ? block('Get the app', 'b', [['do', 'github', ICONS.get, 'GitHub', 'The Android app and the Windows app']]) : '') + block('Updates', 'b', [['switch', 'autoupdate', ICONS.reset, 'Check for updates automatically', ''], ['do', 'update', ICONS.get, 'Check for updates'], ...(WEB && !native.shell ? [] : [['do', 'github', ICONS.star, 'Latest version on GitHub', 'Opens the download page']])]) };
     /** Every setting with these words in its name, explanation or heading, from all four pages at once. */
@@ -170,7 +170,7 @@ const pages = {
       };
       const again = () => { const y = scrollY; render(y); }; bind();
       const box = $('#setq'); if (box) { box.oninput = () => { setWords = box.value; $('#setbody').innerHTML = body(); $('.tabs', main).hidden = !!setWords.trim(); bind(); }; box.closest('form').onsubmit = (e) => { e.preventDefault(); box.blur(); }; }
-      main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); if (k === 'smart' && e.target.checked) aboutSmart(); if (k === 'autodelete') { const me = run; setTimeout(() => { if (me === run && !shutSheet) again(); }, 200); } };
+      main.onchange = (e) => { const k = e.target.dataset.switch; if (k === 'wifi') native.setWifiOnly(e.target.checked); else if (k) native.set(k, e.target.checked ? '1' : '0'); if (k === 'autodelete') { const me = run; setTimeout(() => { if (me === run && !shutSheet) again(); }, 200); } };
       main.onclick = (e) => {
         const per = e.target.closest('[data-person]')?.dataset.person, un = e.target.closest('[data-unperson]')?.dataset.unperson;
         if (per) { if (per !== who.now) switchTo(per); return; }
@@ -189,6 +189,8 @@ const pages = {
         if (key === 'addkid') { const add = () => prompt1('Name of the child', {}, (n) => { say(native.person('add', '1', n) || 'Kids profile added'); again(); }); return who.pin ? add() : newPin(add); }
         if (key === 'tmdb') return prompt1('TMDB key', { max: 600, note: `Make a free account on themoviedb.org, open Settings, API, and paste the API key here. It stays on this phone. ${v.tmdbready ? 'Leave it empty to use the one that comes with the app.' : 'Leave it empty to switch this off.'}` }, (k) => { say('Checking…'); setTimeout(() => { say(native.tmdb(k) || (k || v.tmdbready ? 'Ratings are on' : 'Ratings are off')); again(); }, 50); });
         if (key === 'restore') return sheet('Replace history, watchlists and profiles?', [['yes', 'Yes, choose the file'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') native.act('restore'); });
+        // Only off from here: it is switched on in the player, for one series at a time.
+        if (key === 'smart') { if (v.smart !== '1') return say('It is not on for any series'); native.set('smart', '0'); again(); return say('Smart download is off for every series'); }
         if (['resetplayer', 'clearhistory'].includes(key)) return sheet(title + '?', [['yes', key === 'clearhistory' ? 'Yes, clear it' : 'Yes, reset'], ['no', 'Cancel']], '', (x) => { if (x === 'yes') { native.act(key); again(); say('Done'); } });
         native.act(key); if (key === 'update') return; if (key === 'sync') say('Looking for new uploads'); if (key === 'clearpictures') { say('Posters cleared'); again(); }
       };
@@ -296,7 +298,7 @@ function addServer() {
 let asked = false;
 const chose = () => { try { localStorage.setItem('porda.chosen', '1'); } catch {} };
 async function chooser() {
-  if (asked || kid() || document.hidden) return; let first = false; try { first = !localStorage.getItem('porda.chosen'); } catch {}
+  if (asked || native?.mini || kid() || document.hidden) return; let first = false; try { first = !localStorage.getItem('porda.chosen'); } catch {}
   if (first && ((status.servers || 1) > 1 || Object.keys(store.read('progress', {})).length)) { first = false; chose(); }   // not new here
   if (!first && (status.servers || 1) < 2) return; if (closePlayer || shutSheet) return void (first && setTimeout(chooser, 5000));
   let l; try { l = (await get('/api/servers')).servers; } catch { return; } const now = native.src?.() || (WEB ? 'main' : l.find((s) => s.now)?.id), me = l.find((s) => s.id === now);
@@ -368,11 +370,6 @@ function prompt1(title, { value = '', note = '', max = 24, pin = false, save = '
 }
 const rename = (now, done) => prompt1('Your name', { value: now }, done);
 const FORGOT = WEB ? '' : '<button class="btn" type="button" data-forgot>Forgot</button>';
-/** What Smart download does, told when it is switched on. */
-function aboutSmart() {
-  const o = over('sheet mid', `<div class="smart" role="dialog" aria-modal="true" aria-label="Smart download"><h2>Smart download is on</h2><ol><li>Download an episode of a series and watch it from Downloads or its page.</li><li>Within a minute the next episode starts to download, if you are on the network of the server.</li><li>When you watch that one, the one after it comes, and so on.</li></ol><p class="note">Only for series, and only for episodes you downloaded. It keeps to your other download settings.</p><div class="go"><button class="btn save">OK</button></div></div>`);
-  $('.save', o.d).focus(); o.d.onclick = (e) => { if (e.target === o.d || e.target.closest('.save')) o.close(); };
-}
 function newPin(then) {
   const next = (old) => prompt1('New PIN', { pin: true, max: 4, note: '4 digits. It is asked when someone leaves a kids profile.' }, (a) => prompt1('Type it once more', { pin: true, max: 4 }, (b) => { const m = a !== b ? 'The two were not the same' : native.person('pin', old, a); say(m || 'PIN saved'); if (!m) then?.(); }));
   if (people().pin) prompt1('Current PIN', { pin: true, max: 8, save: 'Next', extra: FORGOT }, next); else next('');
@@ -550,7 +547,7 @@ async function watch([id, fid]) {
   const back = () => { if (history.state?.in) history.back(); else nav('/t/' + id, true); };
   closePlayer = openPlayer($('#player'), {
     item: d, file, next, prev, start: pr?.f === file.id && !pr.done ? pr.t : store.read('at', {})[file.id] || 0,
-    onClose: back, files: all, onOpen: (f) => { history.replaceState(history.state, '', `/watch/${id}/${f}`); render(); }, native: WEB ? native : null, onNext: () => { if (next) { history.replaceState(history.state, '', `/watch/${id}/${next.id}`); render(); } },
+    onClose: native?.mini ? () => native.pip('close') : back, files: all, onOpen: (f) => { history.replaceState(history.state, '', `/watch/${id}/${f}`); render(); }, native: WEB ? native : null, onNext: () => { if (next) { history.replaceState(history.state, '', `/watch/${id}/${next.id}`); render(); } },
     onProgress(t, dur) {
       if (!dur) return; const end = t > dur * 0.95, all = store.read('progress', {}), eps = store.read('eps', {}), at = store.read('at', {});
       all[id] = end && next ? { f: next.id, t: 0, d: dur, at: Date.now() } : { f: file.id, t, d: dur, at: Date.now(), done: end || undefined };
@@ -647,7 +644,10 @@ function offer() {
   const t = setInterval(draw, 500); draw(); b.focus();
   b.onclick = () => { native.act('update'); draw(); }; $('.cross', o.d).onclick = () => { native.act('skipupdate'); o.close(); };
 }
-if (native) { addEventListener('updateready', offer); setTimeout(offer, 2500); }
+if (native && !native.mini) { addEventListener('updateready', offer); setTimeout(offer, 2500); }
+if (native?.mini) document.body.classList.add('mini');
+// Back from the small window: the same film, in the large one.
+addEventListener('minireturn', (e) => nav(e.detail));
 if (native) addEventListener('settingschange', () => { dress(); if (location.pathname.startsWith('/settings') && !shutSheet) render(scrollY); });
 history.scrollRestoration = 'manual';
 
@@ -712,5 +712,5 @@ for (const e of [$('#dock'), $('#search'), WIDE && $('#nav')]) lens(e);
 panes(WIDE); if (WIDE) choices();
 if (dock) drop(dock, (a) => { q.blur(); section(a.getAttribute('href')); });
 // The opening, once each time the website is opened.
-if (WEB && !sessionStorage.opened && !calm.matches) { sessionStorage.opened = 1; intro(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0c0f14', native.setting('introsound') === '1'); }
+if (WEB && !native.mini && !sessionStorage.opened && !calm.matches) { sessionStorage.opened = 1; intro(getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#0c0f14', native.setting('introsound') === '1'); }
 await refresh(); render(); loop(); setTimeout(chooser, 4500); addEventListener('online', () => { asked = false; setTimeout(chooser, 2500); }); addEventListener('pordaback', () => setTimeout(chooser, 1500)); if (WEB) pullable(main);

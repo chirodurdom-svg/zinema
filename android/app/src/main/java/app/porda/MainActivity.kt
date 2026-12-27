@@ -228,7 +228,7 @@ class MainActivity : Activity() {
     inner class Bridge {
         @JavascriptInterface fun settings(): String {
             val d = app.downloads; val p = d.places; val places = org.json.JSONArray(); p.list().forEach { places.put(org.json.JSONObject().put("id", it.id).put("name", it.name).put("free", it.free)) }
-            return app.settings.json().put("old", app.old).put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("tmdbready", getString(R.string.tmdb).isNotEmpty()).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
+            return app.settings.json().put("smart", if (app.store.anySmart()) "1" else "0").put("old", app.old).put("place", p.current).put("places", places).put("free", p.free()).put("wifi", d.wifiOnly).put("screenoff", screenOff()).put("version", app.version).put("safe", app.health.safe).put("tmdbready", getString(R.string.tmdb).isNotEmpty()).put("pictures", File(cacheDir, "pictures").listFiles()?.sumOf { it.length() } ?: 0L).toString()
         }
         @JavascriptInterface fun crop(x: Double, y: Double, part: Double) { kotlin.concurrent.thread { try { cut(x, y, part) } catch (e: Throwable) { }; runOnUiThread { tell() } } }
         @JavascriptInterface fun update(): String = app.updates.json()
@@ -236,6 +236,8 @@ class MainActivity : Activity() {
             if (app.profiles.current.kids && key !in setOf("theme", "avatar", "name")) return
             if (key == "lock" && value == "1" && !app.gate.possible) { runOnUiThread { toast("Set a screen lock on this phone first") }; return }
             if (key == "lock" && value == "0" && app.settings.on("lock")) { runOnUiThread { app.gate.ask(this@MainActivity) { app.settings["lock"] = "0"; tell() } }; return }
+            // Turned on only in the player, for one series at a time; off here is off for all of them.
+            if (key == "smart") { if (value == "0") app.store.smartOff(); return }
             app.settings[key] = value
             when (key) { "theme" -> runOnUiThread { paint() }; "hidewatched" -> app.library.played(); "kidsanime" -> app.library.only = app.profiles.sections(); "alerts", "autoget" -> { Episodes.plan(app); if (value == "1") askNotifications() }; "night" -> app.downloads.wake(); "autodelete", "deleteafter" -> kotlin.concurrent.thread { app.downloads.expire() } }
         }

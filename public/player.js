@@ -53,15 +53,16 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   enterRoom(native); if (kept.id !== item.id) kept = { id: item.id }; const keep = kept;
   const set = (k) => native?.setting(k) ?? '', on = (k) => set(k) === '1', skip = +set('skip') || 10, FIT = [['contain', 'Best fit'], ['cover', 'Fill'], ['fill', 'Stretch']];
   root.hidden = false; root.className = turned ? 'turned' : ''; document.body.classList.add('watching');
+  const MINI = !!native?.mini; if (MINI) root.classList.add('mini');
   const TURNS = !native?.shell && matchMedia('(pointer:coarse)').matches;
-  root.innerHTML = `<video playsinline></video><div class="caption"></div><div class="spin"></div><button class="tapplay" data-a="play" aria-label="Play" hidden>${icon('play')}</button><div class="level" role="status" hidden></div><div class="vbar" role="status" hidden></div><label class="tip" hidden><span><b>Smart download</b><small>While you watch a downloaded episode, the next one downloads by itself.</small></span><input type="checkbox" hidden><i class="sw"></i></label>
+  root.innerHTML = `<video playsinline></video><div class="caption"></div><div class="spin"></div><button class="tapplay" data-a="play" aria-label="Play" hidden>${icon('play')}</button><div class="level" role="status" hidden></div><div class="vbar" role="status" hidden></div><label class="tip" hidden><span><b>Smart download</b><small>While you watch this series, the next episode downloads by itself.</small></span><input type="checkbox" hidden><i class="sw"></i></label>
   <div class="ui"><div class="ptop"><button class="ib" data-a="close" aria-label="Back">${icon('back')}</button><div class="pname"><b>${esc(item.title)}</b><span>${esc(item.show || item.n > 1 ? [file.group, file.label].filter(Boolean).join(', ') : item.year || '')}</span></div><button class="ib" data-a="more" aria-label="Speed and sound" title="Speed and sound">${icon('dots')}</button></div>
   <div class="pbot"><div class="seek" role="slider" tabindex="0" aria-label="Position"><i class="buf"></i><i class="now"></i><output></output><img class="peek" alt="" hidden></div>
   <div class="ctl"><div class="cr">${next || prev ? `<button class="ib" data-a="prev" aria-label="Previous episode" title="${prev ? 'Previous: ' + esc(prev.label) : ''}" ${prev ? '' : 'disabled'}>${icon('prev')}</button>` : ''}<button class="ib big" data-a="play" aria-label="Play or pause">${icon('play')}</button>${next || prev ? `<button class="ib" data-a="next" aria-label="Next episode" title="${next ? 'Next: ' + esc(next.label) : ''}" ${next ? '' : 'disabled'}>${icon('next')}</button>` : ''}</div>
   <div class="cl"><button class="ib" data-a="mute" aria-label="Mute">${icon('vol')}</button><input class="vol" type="range" min="0" max="1" step="0.05" aria-label="Volume"><span class="time"></span></div>
   <div class="cm"><button class="ib turn" data-a="b10" aria-label="Back ${skip} seconds">${turn(skip)}</button><button class="ib" data-a="lock" aria-label="Lock the controls" title="Lock the controls">${icon('lock')}</button><button class="ib turn" data-a="f10" aria-label="Forward ${skip} seconds">${turn(skip, true)}</button></div>
   <div class="ptools"><button class="ib" data-a="audio" aria-label="Audio language" title="Audio language">${icon('sound')}</button><button class="ib" data-a="subs" aria-label="Subtitles" title="Subtitles">${icon('text')}</button>${files.length > 1 ? `<button class="ib" data-a="eps" aria-label="Episodes" title="Episodes">${icon('list')}</button>` : ''}<button class="ib" data-a="sleep" aria-label="Sleep timer" title="Sleep timer">${icon('moon')}</button><button class="ib" data-a="size" aria-label="Screen size" title="Screen size">${icon('fit')}</button>${document.pictureInPictureEnabled ? `<button class="ib" data-a="pip" aria-label="Picture in picture" title="Picture in picture">${icon('pip')}</button>` : ''}${TURNS ? `<button class="ib" data-a="rotate" aria-label="Rotate the screen" title="Rotate the screen">${icon('rotate')}</button>` : ''}<button class="ib" data-a="full" aria-label="Full screen" title="Full screen">${icon('full')}</button></div></div></div></div>
-  <div class="menu" hidden></div><button class="unlock" data-a="unlock">${icon('lock')} Unlock</button>`;
+  ${MINI ? `<div class="mbar"><button class="ib" data-a="return" aria-label="Back to the app" title="Back to the app">${icon('full')}</button><button class="ib" data-a="close" aria-label="Close" title="Close">&#10005;</button></div>` : ''}<div class="menu" hidden></div><button class="unlock" data-a="unlock">${icon('lock')} Unlock</button>`;
   if (box) { root.querySelector('video').replaceWith(box); box.setAttribute('playsinline', ''); box = null; }
   const $ = (s) => root.querySelector(s), v = $('video'), cap = $('.caption'), spin = $('.spin'), seekbar = $('.seek'), menu = $('.menu');
   let info, dur = 0, audio = 0, sub = '', cues = [], direct = false, force = false, job = 0, want = null, ctl = null, poll = 0, idle = 0, tries = 0, dead = false, blob = '', drag = null, saved = 0, locked = false, panel = '', shift = 0, sound = null, sleepAt = keep.sleepAt || 0, sleepEnd = !!keep.sleepEnd, own = null;
@@ -194,7 +195,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
       : panel === 'eps' ? (() => { let g = null, h = ''; const short = (f) => EPISODE.exec(f.label)?.[2] || f.label, wide = files.some((f) => short(f).length > 16); for (const f of files) { if (f.group !== g) { h += `${g === null ? '' : '</div>'}${f.group ? `<h3>${esc(f.group)}</h3>` : ''}<div class="pgrid ${wide ? 'one' : ''}">`; g = f.group; } h += b('ep', f.id, f.id === file.id, short(f)); } return h + '</div>'; })()
       : panel === 'sleep' ? `<h3>Sleep timer${sleepAt ? `: ${Math.ceil((sleepAt - Date.now()) / 6e4)} min left` : ''}</h3>` + b('zz', '0', !sleepAt && !sleepEnd, 'Off') + [15, 30, 60].map((m) => b('zz', m, false, `In ${m} minutes`)).join('') + b('zz', 'end', sleepEnd, next ? 'At the end of this episode' : 'At the end of this video')
       : `<h3>Speed</h3><div class="speed"><output class="spv">${v.playbackRate}×</output><div><button data-st="-0.05" aria-label="Slower">−</button><input type="range" class="spr" min="0.25" max="2" step="0.05" value="${v.playbackRate}" aria-label="Speed"><button data-st="0.05" aria-label="Faster">+</button></div><p>${[0.5, 1, 1.25, 1.5, 2].map((x) => b('sp', x, Math.abs(v.playbackRate - x) < 0.01, x + '×')).join('')}</p></div>`
-        + '<h3>Sound</h3>' + `<button data-cv="1" class="cvrow" role="switch" aria-checked="${on('nightsound')}"><span>Clean voice</span><i class="sw ${on('nightsound') ? 'yes' : ''}"></i></button>` + (on('nightsound') ? `<div class="speed voice"><h3>Strength: <span class="vcl">${level()}%</span></h3><div><button data-vs="-10" aria-label="Weaker">−</button><input type="range" class="spr vcr" min="10" max="100" step="10" value="${level()}" aria-label="Clean voice strength"><button data-vs="10" aria-label="Stronger">+</button></div></div>` : '');
+        + (item.show && native?.shell && !native.kid() ? `<h3>This series</h3><button data-sm="1" class="cvrow" role="switch" aria-checked="${native.track(item.id, 'm') === '1'}"><span>Smart download</span><i class="sw ${native.track(item.id, 'm') === '1' ? 'yes' : ''}"></i></button>` : '') + '<h3>Sound</h3>' + `<button data-cv="1" class="cvrow" role="switch" aria-checked="${on('nightsound')}"><span>Clean voice</span><i class="sw ${on('nightsound') ? 'yes' : ''}"></i></button>` + (on('nightsound') ? `<div class="speed voice"><h3>Strength: <span class="vcl">${level()}%</span></h3><div><button data-vs="-10" aria-label="Weaker">−</button><input type="range" class="spr vcr" min="10" max="100" step="10" value="${level()}" aria-label="Clean voice strength"><button data-vs="10" aria-label="Stronger">+</button></div></div>` : '');
   }
 
   function paint() {
@@ -222,6 +223,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   function volume(step) { setVolume(vol + step); showVolume(); }
   // One notch of the wheel is 5%. A touchpad sends many small moves, so they are added up first.
   root.onwheel = (e) => {
+    if (MINI) { e.preventDefault(); return native.pip('size', Math.min(1.15, Math.max(0.87, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0006))))); }
     if (e.ctrlKey || e.target.closest('.menu')) return;
     e.preventDefault(); if (locked) return wake();
     const d = e.deltaMode ? e.deltaY * 40 : e.deltaY; if (d * rolled < 0) rolled = 0; rolled += d;
@@ -231,7 +233,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   function note(t) { const l = $('.level'); l.innerHTML = `<span class="say">${esc(t)}</span>`; l.hidden = false; clearTimeout(levelOff); levelOff = setTimeout(() => { l.hidden = true; }, 1600); }
   const rate = (x) => { x = keep.rate = Math.round(Math.min(2, Math.max(0.25, x)) * 20) / 20; v.playbackRate = v.defaultPlaybackRate = x; const o = $('.spv'); if (o) { o.textContent = x + '×'; $('.spr').value = x; menu.querySelectorAll('[data-sp]').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.sp - x) < 0.01)); } };
   const toggle = () => (v.paused ? v.play().catch(() => {}) : v.pause());
-  const full = () => (!document.documentElement.requestFullscreen && v.webkitEnterFullscreen ? v.webkitEnterFullscreen() : native?.shell ? native.act('togglefull') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}));
+  const full = () => MINI ? 0 : (!document.documentElement.requestFullscreen && v.webkitEnterFullscreen ? v.webkitEnterFullscreen() : native?.shell ? native.act('togglefull') : document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.().then(() => screen.orientation?.lock?.('landscape')).catch(() => {}));
   // Turn the screen itself where the browser allows it (Android); elsewhere (iPhone) the player is laid on its side.
   const lie = (is) => { turned = is; root.classList.toggle('turned', is); };
   async function rotate() {
@@ -262,7 +264,8 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
   /** From the keyboard: the film moves, the controls stay hidden. */
   const hop10 = (by) => { seek(pos() + by); note(`${by < 0 ? '−' : '+'}${Math.abs(by)} s   ${clock(pos())}`); };
   const act = { rotate, play: toggle, b10: () => seek(pos() - skip), f10: () => seek(pos() + skip), eps: () => show('eps'), sleep: () => show('sleep'), size: () => { const n = (FIT.findIndex((x) => x[0] === (v.style.objectFit || 'contain')) + 1) % 3; v.style.objectFit = keep.fit = FIT[n][0]; note(FIT[n][1]); }, mute: () => { v.muted = keep.muted = !v.muted; paintVolume(); }, full, close: () => onClose(), next: () => next && onNext(), prev: () => { if (prev) { report(); onOpen(prev.id); } }, retry: () => { tries = 0; info ? start_(pos()) : boot(); }, 
-    audio: () => show('audio'), subs: () => show('subs'), more: () => show('more'), pip: () => (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {}),
+    audio: () => show('audio'), subs: () => show('subs'), more: () => show('more'), pip: () => { if (native?.shell) { report(); native.pip('open', { url: `/watch/${item.id}/${file.id}`, ratio: v.videoWidth / v.videoHeight }); return onClose(); } (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => {}); },
+    return: () => { report(); native.pip('back', `/watch/${item.id}/${file.id}`); },
     lock: () => { locked = true; menu.hidden = true; root.classList.add('locked'); wake(); }, unlock: () => { locked = false; root.classList.remove('locked'); wake(); } };
   function show(p) { menu.hidden = !info || (!menu.hidden && panel === p); panel = p; menu.classList.toggle('high', p === 'more'); if (!menu.hidden) { drawMenu(); if (p === 'eps') menu.querySelector('.on')?.scrollIntoView({ block: 'center' }); } }
   look(); if (keep.rate) v.playbackRate = v.defaultPlaybackRate = keep.rate; v.style.objectFit = keep.fit || 'contain';
@@ -295,6 +298,7 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     if (b?.dataset.zz) { const z = b.dataset.zz; keep.sleepEnd = sleepEnd = z === 'end'; keep.sleepAt = sleepAt = +z ? Date.now() + z * 6e4 : 0; note(sleepEnd ? 'Stops at the end' : sleepAt ? `Stops in ${z} minutes` : 'Sleep timer off'); return drawMenu(); }
     if (b?.dataset.vs) return voice(level() + +b.dataset.vs);
     if (b?.dataset.st) return rate(v.playbackRate + +b.dataset.st);
+    if (b?.dataset.sm) { native.track(item.id, 'm', native.track(item.id, 'm') === '1' ? '0' : '1'); return drawMenu(); }
     if (b?.dataset.cv) { native?.set('nightsound', on('nightsound') ? '0' : '1'); if (HLS) start_(pos()); else mixer(); return drawMenu(); }
     if (b && 'su' in b.dataset) { native?.track(item.id, 's', b.dataset.su); pref.set('sub', b.dataset.su ? (info.subs[+b.dataset.su.slice(1)]?.lang || 'eng') : ''); setSub(b.dataset.su); return drawMenu(); }
     if (b?.dataset.sz) { native?.set('subsize', b.dataset.sz); look(); return drawMenu(); }
@@ -336,17 +340,31 @@ export function openPlayer(root, { item, file, start, onProgress, onClose, onNex
     } catch (e) { fail(e.message); }
   }
   boot(); wake(); paint();
+  // The small window: pulled by its picture, made larger or smaller with two fingers or the wheel.
+  if (MINI) {
+    const touches = new Map(); let held = null, apart = 0, pulled = false;
+    const gap = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+    root.onpointerdown = (e) => { if (e.button || e.target.closest('button,.seek,input')) return; touches.set(e.pointerId, { x: e.screenX, y: e.screenY }); pulled = false; held = { x: e.screenX, y: e.screenY }; if (touches.size === 2) apart = gap(); };
+    root.onpointermove = (e) => {
+      if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.screenX, y: e.screenY });
+      if (touches.size === 2) { const now = gap(); if (apart > 0 && Math.abs(now - apart) > 4) { native.pip('size', now / apart); apart = now; pulled = true; } return; }
+      const x = e.screenX - held.x, y = e.screenY - held.y; if (!pulled && Math.hypot(x, y) < 5) return; if (!pulled) root.setPointerCapture(e.pointerId); pulled = true; held = { x: e.screenX, y: e.screenY }; native.pip('move', { x, y });
+    };
+    root.onpointerup = root.onpointercancel = (e) => { touches.delete(e.pointerId); apart = 0; };
+    root.addEventListener('click', (e) => { if (pulled) { pulled = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  }
   const tick = setInterval(paint, 200);
   // Some phones take a film and then show nothing, without a word. When it stands still although there is enough of it, the server makes a plainer one.
   let stood = 0, was = -1; const guard = setInterval(() => { if (v.paused || want != null || document.hidden || HLS || direct || ahead(v.currentTime) - v.currentTime < 4 || v.currentTime !== was) { stood = 0; was = v.currentTime; return; } if (++stood === 7 && !force) { force = true; start_(v.currentTime); } }, 1000);
-  // Smart download: half a minute into an episode that is on this PC, the next one is fetched. Asked again until it is in the line.
+  // Smart download: for a series it is on for, the next episode is fetched. Asked again until it is in the line.
   let watched = 0, told = false; const smart = item.show && native?.shell ? setInterval(() => {
-    if (v.paused || want != null || ++watched < 25 || watched % 10 !== 5) return; const r = native.smart(item.id, file.id, next?.id); if (r === 'yes' && !told) { told = true; note('Next episode is downloading'); }
+    // Half a minute of watching after it is switched on: switched off within that, nothing is fetched.
+    if (native.track(item.id, 'm') !== '1') { watched = 0; return; } if (v.paused || want != null || ++watched < 30 || watched % 10 !== 0) return; const r = native.smart(item.id, file.id, next?.id); if (r === 'yes' && !told) { told = true; note('Next episode is downloading'); }
   }, 1000) : 0;
   const tip = $('.tip'); let tipOff = 0;
-  if (smart && !on('smart') && !keep.tipped && !native.kid()) {
-    v.addEventListener('playing', () => { if (dead || keep.tipped || locked) return; keep.tipped = true; tip.hidden = false; tipOff = setTimeout(() => { tip.hidden = true; }, 4500); });
-    tip.onclick = (e) => e.stopPropagation(); $('.tip input').onchange = (e) => { native.set('smart', e.target.checked ? '1' : '0'); $('.tip .sw').classList.toggle('yes', e.target.checked); clearTimeout(tipOff); tipOff = setTimeout(() => { tip.hidden = true; }, 1600); };
+  if (smart && native.track(item.id, 'm') === undefined && !keep.tipped && !native.kid()) {
+    v.addEventListener('playing', () => { if (dead || keep.tipped || locked) return; keep.tipped = true; native.track(item.id, 'm', '0'); tip.hidden = false; tipOff = setTimeout(() => { tip.hidden = true; }, 3500); });
+    tip.onclick = (e) => e.stopPropagation(); $('.tip input').onchange = (e) => { native.track(item.id, 'm', e.target.checked ? '1' : '0'); $('.tip .sw').classList.toggle('yes', e.target.checked); clearTimeout(tipOff); tipOff = setTimeout(() => { tip.hidden = true; }, 1600); };
   }
   return () => { watch?.disconnect(); sideways.removeEventListener?.('change', upright); report(); dead = true; job++; ctl?.abort(); clearInterval(tick); clearInterval(guard); clearInterval(smart); clearTimeout(tipOff); clearTimeout(poll); clearTimeout(idle); clearTimeout(hop); clearTimeout(levelOff); clearTimeout(barOff); for (const u of shots.values()) URL.revokeObjectURL(u); root.onwheel = null; menu.oninput = null; sound?.c.close().catch(() => {}); document.removeEventListener('keydown', keys); v.onerror = v.onplay = v.onpause = v.onended = v.ontimeupdate = v.onloadedmetadata = null; v.removeAttribute('src'); v.load(); if (!sound && !matchMedia('(hover:hover)').matches) box = v; URL.revokeObjectURL(blob); root.hidden = true; root.innerHTML = ''; document.body.classList.remove('watching'); };
 }

@@ -38,6 +38,11 @@ class Store(private val dir: File, profile: String = Profiles.MAIN) {
     @Synchronized fun track(title: String, kind: String): String? = j.getJSONObject("tracks").optJSONObject(title)?.let { if (it.has(kind)) it.optString(kind) else null }
     @Synchronized fun track(title: String, kind: String, name: String) { val t = j.getJSONObject("tracks"); t.put(title, (t.optJSONObject(title) ?: JSONObject()).put(kind, name)); write() }
 
+    /** Smart download is chosen series by series; Settings can only switch all of them off. */
+    fun smart(title: String) = track(title, "m") == "1"
+    @Synchronized fun anySmart(): Boolean { val t = j.getJSONObject("tracks"); return t.keys().asSequence().any { t.optJSONObject(it)?.optString("m") == "1" } }
+    @Synchronized fun smartOff() { val t = j.getJSONObject("tracks"); for (k in t.keys()) t.optJSONObject(k)?.let { if (it.has("m")) it.put("m", "0") }; write() }
+
     @Synchronized fun played(title: String) {
         val now = System.currentTimeMillis(); val l = plays(title).filter { now - it < 60L * 86_400_000 }
         if (l.isNotEmpty() && now - l.last() < 3_600_000) return

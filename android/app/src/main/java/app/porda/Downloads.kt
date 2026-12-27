@@ -151,10 +151,10 @@ class Downloads(private val context: Context) {
         }
         save(); start(); return "+$n"
     }
-    /** Smart download: the episode after one that is on the phone and being watched joins the line.
+    /** Smart download: the episode after the one being watched joins the line, whether that one is on the phone or not.
      *  @return its name when it was added just now, empty when there is nothing to do, null when the server did not answer */
     fun smart(title: String, id: String): String? {
-        if (!context.app.settings.on("smart") || find(id)?.state != "done") return ""
+        if (!context.app.store.smart(title)) return ""
         val t = context.app.library.state.byId[title] ?: return null; if (!t.show) return ""
         val files = (try { context.app.library.detail(title)?.files } catch (e: IOException) { null }) ?: return null
         val n = files.getOrNull(files.indexOfFirst { it.id == id }.also { if (it < 0) return "" } + 1) ?: return ""

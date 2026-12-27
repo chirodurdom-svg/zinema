@@ -60,6 +60,11 @@ class FeatureTest {
         shadowOf(Looper.getMainLooper()).idleFor(3, TimeUnit.SECONDS); ask.invoke(m); assertFalse("too long after", m.isFinishing)
         ask.invoke(m); assertTrue("twice in a row leaves", m.isFinishing)
     }
+    @Test fun smartDownloadIsChosenForEachSeries() {
+        val st = app.store; assertFalse(st.anySmart()); st.track("a", "m", "1"); st.track("b", "m", "0"); st.track("c", "a", "Hindi")
+        assertTrue(st.smart("a")); assertFalse("only the one chosen", st.smart("b")); assertFalse(st.smart("c")); assertTrue(st.anySmart())
+        st.track("b", "m", "1"); st.smartOff(); assertFalse(st.smart("a")); assertFalse(st.smart("b")); assertFalse(st.anySmart()); assertEquals("asked before", "0", st.track("a", "m")); assertEquals("Hindi", st.track("c", "a"))
+    }
     @Test fun cleanVoiceStrength() {
         assertEquals("as it was", 5f, PlayerActivity.band(1000f, 60), 0.01f); assertEquals(-12f, PlayerActivity.band(60f, 60), 0.01f)
         for (l in 20..100 step 10) { assertTrue("more voice", PlayerActivity.band(1000f, l) > PlayerActivity.band(1000f, l - 10)); assertTrue("less rumble", PlayerActivity.band(60f, l) < PlayerActivity.band(60f, l - 10)); for (f in listOf(31f, 62f, 125f, 250f, 1000f, 8000f, 16000f)) assertTrue(PlayerActivity.band(f, l) in -20f..20f) }
@@ -119,6 +124,15 @@ class FeatureTest {
         assertEquals(2.0, d.untilNight(at(23)) / 3_600_000.0, 0.01); assertEquals(17.5, d.untilNight(at(7, 30)) / 3_600_000.0, 0.01)
         assertEquals(emptyList<String>(), Episodes.fresh(null, listOf("1", "2"))); assertEquals(listOf("3"), Episodes.fresh(setOf("1", "2"), listOf("1", "2", "3")))
     }
+    @Test fun oneFilmAtATime() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as App
+        assertEquals("the small window button is there from the start", "1", Settings.PLAYER["bpip"])
+        fun start() = Robolectric.buildActivity(PlayerActivity::class.java, PlayerActivity.stream(app, "none", "none")).setup()
+        val a = start(); assertFalse(a.get().isFinishing); val b = start()
+        assertTrue("the floating one makes way", a.get().isFinishing); assertFalse(b.get().isFinishing)
+        a.pause().stop().destroy(); b.pause().stop().destroy()
+    }
+
     @Test fun screensOpen() {
         val m = Robolectric.buildActivity(MainActivity::class.java).setup(); shadowOf(Looper.getMainLooper()).idle(); m.pause().stop().restart().start().resume(); m.newIntent(Intent().putExtra("page", "/t/abcdefghijk")); m.newIntent(Intent().putExtra("page", "javascript:alert(1)")); m.pause().stop().destroy()
         val p = Robolectric.buildActivity(PlayerActivity::class.java, PlayerActivity.stream(app, "none", "none")).setup(); Thread.sleep(300); shadowOf(Looper.getMainLooper()).idle()

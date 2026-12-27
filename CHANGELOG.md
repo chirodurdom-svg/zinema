@@ -1,5 +1,18 @@
 # Changes
 
+## 2.7.5
+**Picture in picture**
+- On the PC, the film floats in its own small window above every program. Pull it by the picture, make it larger or smaller with two fingers or the wheel, and go back to the app with one button.
+- On the phone, the small window has back, pause and forward. Closing it ends the film, not the app.
+- The button is now on the player from the start. The small window has no time bar.
+
+**Smart download**
+- It is switched on for one series at a time, in the player. The next episode follows half a minute later, whether or not this one is downloaded.
+- In Settings it can only be switched off, for all series at once.
+
+**Home**
+- Up to eleven big cards, with glass along their lower part when glass is on.
+
 ## 2.7.4
 - A new subtitle size goes into the film as soon as you choose it. The last picture stays up while it does.
 - At Home, the app closes on a second press of Back, not the first.

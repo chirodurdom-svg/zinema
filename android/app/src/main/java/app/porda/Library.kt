@@ -361,7 +361,7 @@ class Library(private val dir: File, private val servers: List<Server> = SERVERS
             Row("recent", "Recently uploaded", "/recent", unique(s.titles.filter { it.cat != "tutorial" }.left().sortedByDescending { it.added }, 30)))
         for (c in s.cats) { val l = s.byCat[c.key]!!.left(); if (l.isEmpty()) continue; rows.add(Row(c.key, c.label, "/c/${c.key}", unique(if (c.key == "imdb") l.sortedBy { it.rank } else l.sortedByDescending { it.added }, 24))) }
         val b = StringBuilder()
-        Json.obj(b, "hero", Json.arr(unique(trend.filter { !it.cam }, 6, 2).let { h -> if (h.size >= 6) h else unique(h + s.titles.filter { it.poster.isNotEmpty() && !it.cam && it.cat != "tutorial" }.left().sortedByDescending { it.added }, 6) }) { x, i -> card(x, i, s, "seasons", if (i.show) i.seasons else 0) },
+        Json.obj(b, "hero", Json.arr(unique(trend.filter { !it.cam }, 11, 2).let { h -> if (h.size >= 11) h else unique(h + s.titles.filter { it.poster.isNotEmpty() && !it.cam && it.cat != "tutorial" }.left().sortedByDescending { it.added }, 11) }) { x, i -> card(x, i, s, "seasons", if (i.show) i.seasons else 0) },
             "rows", Json.arr(rows) { x, r -> Json.obj(x, "key", r.key, "title", r.title, "more", r.more, "items", cards(r.l, s)) })
         return b.toString().also { if (v == version && o == only) homeCache = Pair(System.currentTimeMillis(), it) }
     }
